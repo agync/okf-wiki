@@ -26,7 +26,11 @@ type mcpServer struct {
 	loadedAt time.Time
 	retryAt  time.Time
 	localDir string
-	mu       sync.Mutex
+	// trustForwarded lets forwarded headers name the public base of a local
+	// source. Any client can send them, so only an operator who knows a proxy
+	// sets them may turn this on.
+	trustForwarded bool
+	mu             sync.Mutex
 }
 
 type rpcRequest struct {
@@ -72,13 +76,14 @@ func runMCP(args []string) {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	out := fs.String("out", env("OKF_WIKI_OUT", ".scratch/wiki"), "render output directory for a local source")
 	base := fs.String("base", env("OKF_WIKI_BASE", wiki.DefaultBase), "URL prefix the local wiki was rendered under")
+	publicURL := fs.String("public-url", env("OKF_WIKI_PUBLIC_URL", ""), "absolute URL the local render base is published at")
 	var sources sourceFlagList
 	var tokens tokenFlagMap = make(map[string]string)
 	httpAddr := fs.String("http", "", "serve MCP over HTTP at HOST:PORT instead of stdio")
 	fs.Var(&sources, "source", "NAME=BASE_URL, repeated")
 	fs.Var(&tokens, "source-token", "NAME=ENV, repeated")
 	fs.Parse(reorderArgs(args, fs))
-	specs, ttl, err := buildMCPSources(*out, *base, sources, tokens)
+	specs, ttl, err := buildMCPSources(*out, *base, *publicURL, sources, tokens)
 	if err != nil {
 		fatal(err)
 	}
@@ -112,12 +117,17 @@ func newMCPServer(specs []mcpSource, ttl time.Duration) (*mcpServer, error) {
 
 // newLocalMCPServer builds the MCP server for one rendered output. serve uses
 // it to mount the endpoint on the wiki listener rather than a second port.
-func newLocalMCPServer(out, base string) (*mcpServer, error) {
-	specs, ttl, err := buildMCPSources(out, base, nil, nil)
+func newLocalMCPServer(out, base, publicURL string, trustForwarded bool) (*mcpServer, error) {
+	specs, ttl, err := buildMCPSources(out, base, publicURL, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	return newMCPServer(specs, ttl)
+	s, err := newMCPServer(specs, ttl)
+	if err != nil {
+		return nil, err
+	}
+	s.trustForwarded = trustForwarded
+	return s, nil
 }
 
 // refresh reloads the rendered files before each tool call. A long-running
@@ -217,7 +227,7 @@ func (s *mcpServer) httpHandler() http.Handler {
 			http.Error(w, "read request", http.StatusRequestEntityTooLarge)
 			return
 		}
-		resp := s.handle(body)
+		resp := s.handleWithBase(body, s.forwardedBase(req.Header))
 		if resp == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -252,6 +262,13 @@ func (s *mcpServer) serve(in io.Reader, out io.Writer) error {
 }
 
 func (s *mcpServer) handle(line []byte) *rpcResponse {
+	return s.handleWithBase(line, "")
+}
+
+// handleWithBase answers one message. A non-empty linkBase is the absolute URL
+// of the local render base for this request, used by sources that have no
+// configured one.
+func (s *mcpServer) handleWithBase(line []byte, linkBase string) *rpcResponse {
 	var req rpcRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		return &rpcResponse{
@@ -295,7 +312,7 @@ func (s *mcpServer) handle(line []byte) *rpcResponse {
 			}},
 		}
 	case "tools/call":
-		result := s.callTool(req.Params)
+		result := s.callTool(req.Params, linkBase)
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result}
 	default:
 		return &rpcResponse{
@@ -344,7 +361,7 @@ func mcpReadSectionTool() map[string]any {
 func mcpContextTool() map[string]any {
 	return map[string]any{
 		"name":        "context_for",
-		"description": "Return the best-ranked sections for a query within a token budget, with page IDs, anchors, URLs and content hashes.",
+		"description": "Return the best-ranked sections for a query within a token budget, with page IDs, anchors, URLs and content hashes. To read more of a result, call read_section with its pageId and anchor, or read_page with its pageId; url is for a person to open in a browser.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -442,7 +459,7 @@ func mcpListSourcesTool() map[string]any {
 func mcpSearchTool() map[string]any {
 	return map[string]any{
 		"name":        "search_wiki",
-		"description": "Search the rendered OKF wiki. Returns ranked snippets with page ID, heading anchor, HTML URL, Markdown URL and source hash.",
+		"description": "Search the rendered OKF wiki. Returns ranked snippets with page ID, heading anchor, HTML URL, Markdown URL and source hash. To read a result, call read_section with its pageId and anchor, or read_page with its pageId; url is for a person to open in a browser.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -491,7 +508,7 @@ type mcpSearchArgs struct {
 	Section string   `json:"section"`
 }
 
-func (s *mcpServer) callTool(raw json.RawMessage) map[string]any {
+func (s *mcpServer) callTool(raw json.RawMessage, linkBase string) map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refresh(); err != nil {
@@ -501,33 +518,37 @@ func (s *mcpServer) callTool(raw json.RawMessage) map[string]any {
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return mcpToolError("invalid tool call")
 	}
+	fed := s.fed
+	if linkBase != "" {
+		fed = fed.WithBase(linkBase)
+	}
 	switch params.Name {
 	case "search_wiki":
-		return s.searchTool(params.Arguments)
+		return searchTool(fed, params.Arguments)
 	case "read_page":
-		return s.readPageTool(params.Arguments)
+		return readPageTool(fed, params.Arguments)
 	case "read_section":
-		return s.readSectionTool(params.Arguments)
+		return readSectionTool(fed, params.Arguments)
 	case "context_for":
-		return s.contextTool(params.Arguments)
+		return contextTool(fed, params.Arguments)
 	case "neighbors":
-		return s.neighborsTool(params.Arguments)
+		return neighborsTool(fed, params.Arguments)
 	case "path":
-		return s.pathTool(params.Arguments)
+		return pathTool(fed, params.Arguments)
 	case "changes":
-		return s.changesTool(params.Arguments)
+		return changesTool(fed, params.Arguments)
 	case "health":
-		return s.healthTool(params.Arguments)
+		return healthTool(fed, params.Arguments)
 	case "suggest_pages":
-		return s.similarTool(params.Arguments)
+		return similarTool(fed, params.Arguments)
 	case "list_sources":
-		return mcpToolJSON(s.fed.Info())
+		return mcpToolJSON(fed.Info())
 	default:
 		return mcpToolError("unknown tool " + params.Name)
 	}
 }
 
-func (s *mcpServer) searchTool(raw json.RawMessage) map[string]any {
+func searchTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpSearchArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid search arguments")
@@ -541,7 +562,7 @@ func (s *mcpServer) searchTool(raw json.RawMessage) map[string]any {
 	if args.Limit < 1 || args.Limit > 20 {
 		return mcpToolError("limit must be between 1 and 20")
 	}
-	resp, err := s.fed.Search(args.Query, wiki.SearchOptions{
+	resp, err := fed.Search(args.Query, wiki.SearchOptions{
 		Limit: args.Limit, Site: args.Site, Tag: args.Tag, Section: args.Section,
 	}, args.Sources)
 	if err != nil {
@@ -557,7 +578,7 @@ type mcpSimilarArgs struct {
 	MinScore float64  `json:"minScore"`
 }
 
-func (s *mcpServer) similarTool(raw json.RawMessage) map[string]any {
+func similarTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpSimilarArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid suggest_pages arguments")
@@ -574,7 +595,7 @@ func (s *mcpServer) similarTool(raw json.RawMessage) map[string]any {
 	if args.MinScore < 0 || args.MinScore > 1 {
 		return mcpToolError("minScore must be between 0 and 1")
 	}
-	resp, err := s.fed.Similar(args.Text, wiki.SimilarOptions{
+	resp, err := fed.Similar(args.Text, wiki.SimilarOptions{
 		Limit: args.Limit, MinScore: args.MinScore,
 	}, args.Sources)
 	if err != nil {
@@ -589,7 +610,7 @@ type mcpReadPageArgs struct {
 	MaxTokens int    `json:"maxTokens"`
 }
 
-func (s *mcpServer) readPageTool(raw json.RawMessage) map[string]any {
+func readPageTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpReadPageArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid read_page arguments")
@@ -600,7 +621,7 @@ func (s *mcpServer) readPageTool(raw json.RawMessage) map[string]any {
 	if args.MaxTokens < 0 || args.MaxTokens > 32000 {
 		return mcpToolError("maxTokens must be between 1 and 32000")
 	}
-	page, err := s.fed.ReadPage(args.Source, args.PageID, args.MaxTokens)
+	page, err := fed.ReadPage(args.Source, args.PageID, args.MaxTokens)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}
@@ -614,7 +635,7 @@ type mcpReadSectionArgs struct {
 	MaxTokens int    `json:"maxTokens"`
 }
 
-func (s *mcpServer) readSectionTool(raw json.RawMessage) map[string]any {
+func readSectionTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpReadSectionArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid read_section arguments")
@@ -625,7 +646,7 @@ func (s *mcpServer) readSectionTool(raw json.RawMessage) map[string]any {
 	if args.MaxTokens < 0 || args.MaxTokens > 32000 {
 		return mcpToolError("maxTokens must be between 1 and 32000")
 	}
-	section, err := s.fed.ReadSection(args.Source, args.PageID, args.Anchor, args.MaxTokens)
+	section, err := fed.ReadSection(args.Source, args.PageID, args.Anchor, args.MaxTokens)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}
@@ -642,7 +663,7 @@ type mcpContextArgs struct {
 	Section   string   `json:"section"`
 }
 
-func (s *mcpServer) contextTool(raw json.RawMessage) map[string]any {
+func contextTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpContextArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid context_for arguments")
@@ -659,7 +680,7 @@ func (s *mcpServer) contextTool(raw json.RawMessage) map[string]any {
 	if args.Limit < 1 || args.Limit > 20 {
 		return mcpToolError("limit must be between 1 and 20")
 	}
-	resp, err := s.fed.ContextFor(args.Query, wiki.SearchOptions{
+	resp, err := fed.ContextFor(args.Query, wiki.SearchOptions{
 		Limit: args.Limit, Site: args.Site, Tag: args.Tag, Section: args.Section,
 	}, args.MaxTokens, args.Sources)
 	if err != nil {
@@ -675,7 +696,7 @@ type mcpNeighborsArgs struct {
 	Kinds  []string `json:"kinds"`
 }
 
-func (s *mcpServer) neighborsTool(raw json.RawMessage) map[string]any {
+func neighborsTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpNeighborsArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid neighbors arguments")
@@ -683,7 +704,7 @@ func (s *mcpServer) neighborsTool(raw json.RawMessage) map[string]any {
 	if args.PageID == "" {
 		return mcpToolError("pageId is required")
 	}
-	resp, err := s.fed.Neighbors(args.Source, args.PageID, args.Depth, args.Kinds)
+	resp, err := fed.Neighbors(args.Source, args.PageID, args.Depth, args.Kinds)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}
@@ -698,7 +719,7 @@ type mcpPathArgs struct {
 	Kinds    []string `json:"kinds"`
 }
 
-func (s *mcpServer) pathTool(raw json.RawMessage) map[string]any {
+func pathTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpPathArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid path arguments")
@@ -706,7 +727,7 @@ func (s *mcpServer) pathTool(raw json.RawMessage) map[string]any {
 	if args.From == "" || args.To == "" {
 		return mcpToolError("from and to are required")
 	}
-	resp, err := s.fed.Path(args.Source, args.From, args.To, args.MaxDepth, args.Kinds)
+	resp, err := fed.Path(args.Source, args.From, args.To, args.MaxDepth, args.Kinds)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}
@@ -717,24 +738,24 @@ type mcpSourceArg struct {
 	Source string `json:"source"`
 }
 
-func (s *mcpServer) changesTool(raw json.RawMessage) map[string]any {
+func changesTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpSourceArg
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid changes arguments")
 	}
-	resp, err := s.fed.Changes(args.Source)
+	resp, err := fed.Changes(args.Source)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}
 	return mcpToolJSON(resp)
 }
 
-func (s *mcpServer) healthTool(raw json.RawMessage) map[string]any {
+func healthTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 	var args mcpSourceArg
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolError("invalid health arguments")
 	}
-	resp, err := s.fed.Health(args.Source)
+	resp, err := fed.Health(args.Source)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}

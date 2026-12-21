@@ -307,6 +307,13 @@ and the agent surface. The mounted endpoint reads the local render and reloads
 before each tool call. `--mcp-prefix ""` mounts it at `<base>/mcp` instead. Both
 HTTP shapes are read-only and unauthenticated.
 
+A local source's `url` and `markdownUrl` are absolute when `--public-url` is
+set, or under `serve --mcp --trust-forwarded` when the request carries a valid
+forwarded host and scheme. Otherwise they are paths, and `search_wiki`,
+`context_for`, `suggest_pages`, `neighbors` and `path` add `urlNote`, a sentence saying the server
+knows no host and that `read_page` and `read_section` read a result by its
+`pageId`. See [Result links](../usage/mcp.md#result-links).
+
 ## Multi-site and offline
 
 In a tree each wiki has its own `pages.json` with plain IDs such as

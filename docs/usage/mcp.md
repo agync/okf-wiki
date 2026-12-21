@@ -69,6 +69,44 @@ loopback by default, and the startup banner names the URL. Publishing it means
 choosing `--addr` and putting the wiki behind a proxy at the edge. In the
 container, `OKF_WIKI_MCP=true` is the same as the flag.
 
+## Result links
+
+Results carry a `url` for a person to open and a `markdownUrl` for the source.
+A model reads a result with `read_page` or `read_section` and its `pageId`, not
+by fetching a link, and the search and context tool descriptions say so. The
+links still matter: they are what a person clicks, and a model that sees a bare
+path may guess a host for it.
+
+The server does not assume it knows its own address. It sits behind proxies,
+path prefixes and different host names, and the `Host` of a request can name
+the wrong one. So a local source makes its links absolute in one of two ways,
+and otherwise leaves them as paths:
+
+1. `--public-url https://docs.example.com/wiki/` names the address the render
+   base is published at. Every link resolves against it, whatever the request
+   said. `serve` and `mcp` with a local `--out` both take it;
+   `OKF_WIKI_PUBLIC_URL` is the environment equivalent.
+2. `serve --mcp --trust-forwarded` builds the address per request from the
+   proxy's `X-Forwarded-Host`, `X-Forwarded-Proto` and optional
+   `X-Forwarded-Prefix`, or from an RFC 7239 `Forwarded` header when there is no
+   `X-Forwarded-Host`, taking the hop nearest the client. The prefix is the
+   path the proxy strips before forwarding to the render base; a proxy that
+   rewrites the base to another path needs `--public-url` instead. Without a
+   valid host and an `http` or `https` scheme the links stay paths. Any client
+   can send these headers, so set this only behind a proxy that replaces
+   `X-Forwarded-Host` and `X-Forwarded-Proto` rather than appending to them.
+   Caddy and `tailscale serve` replace those two but pass a client's
+   `X-Forwarded-Prefix` on, so behind them set the prefix at the proxy or leave
+   the wiki at the same path. `--public-url` wins when
+   both are set. The standalone `mcp --http` does not take it, since its
+   listener need not share an origin with the wiki.
+
+With neither, `url` and `markdownUrl` stay paths on the wiki's own site, and
+`search_wiki`, `context_for`, `suggest_pages`, `neighbors` and `path` add a
+`urlNote` that says no host is known and names `read_page` and `read_section`.
+`read_page` and `read_section` carry none, since the text is already in hand. A `--source` is already
+an absolute URL, so a federated result links to its own wiki.
+
 ## Quick start: a local render
 
 Render the bundle, then point an MCP client at the output:
@@ -303,6 +341,7 @@ hash changed.
 | A remote change is not visible | Remote sources refresh at most every 30 seconds. Local sources reload on each tool call. |
 | The `serve --mcp` URL returns 404 | `--mcp` is set (or `OKF_WIKI_MCP=true`), and the path matches `--mcp-prefix`: `<base>/_/mcp` by default, `<base>/mcp` with an empty prefix. |
 | HTTP client cannot connect | Use stdio for a local client, or point the client at the `/mcp` URL behind the proxy. |
+| Results carry paths and a `urlNote` | No public address is known. Set `--public-url`, or `--trust-forwarded` behind a proxy that sets forwarded headers. See [Result links](#result-links). |
 
 ## See also
 

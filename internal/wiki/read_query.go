@@ -59,6 +59,7 @@ type ContextResponse struct {
 	EstimatedTokens int             `json:"estimatedTokens"`
 	Truncated       bool            `json:"truncated"`
 	Results         []ContextResult `json:"results"`
+	URLNote         string          `json:"urlNote,omitempty"`
 }
 
 const (

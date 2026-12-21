@@ -115,6 +115,8 @@ flags (similar):
 flags (mcp):
   --out DIR          render output root (default: .scratch/wiki)
   --base PATH        URL prefix the site was rendered under (default "/wiki/")
+  --public-url URL   absolute URL the local render base is published at;
+                     result links use it (not with --source)
 
 flags (serve adds):
   --addr HOST:PORT listen address (default 127.0.0.1:8080, loopback only)
@@ -125,6 +127,12 @@ flags (serve adds):
                    (default false; no authentication)
   --mcp-prefix STR path segment between the base and mcp; "" mounts at
                    <base>/mcp (default "_")
+  --public-url URL absolute URL the base is published at; MCP result
+                   links use it
+  --trust-forwarded
+                   build MCP result links from Forwarded or
+                   X-Forwarded-Host, -Proto and -Prefix when no
+                   --public-url is set; only behind a proxy that sets them
 
 serve drains in-flight requests on SIGINT or SIGTERM before exiting, which is
 what a container stop sends. A request part way through a body is finished
@@ -135,7 +143,8 @@ environment: OKF_WIKI_CONTENT, OKF_WIKI_OUT, OKF_WIKI_BASE,
   OKF_WIKI_BRAND, OKF_WIKI_BRAND_SUB, OKF_WIKI_VERSION_TAG, OKF_WIKI_TITLE,
   OKF_WIKI_SECTIONS, OKF_WIKI_NAV_LINKS,
   OKF_WIKI_ADDR, OKF_WIKI_OPEN, OKF_WIKI_WATCH, OKF_WIKI_WATCH_INTERVAL,
-  OKF_WIKI_MULTI_SITE, OKF_WIKI_BUNDLE, OKF_WIKI_MCP, OKF_WIKI_MCP_PREFIX
+  OKF_WIKI_MULTI_SITE, OKF_WIKI_BUNDLE, OKF_WIKI_MCP, OKF_WIKI_MCP_PREFIX,
+  OKF_WIKI_PUBLIC_URL, OKF_WIKI_TRUST_FORWARDED
 `)
 }
 
@@ -158,6 +167,8 @@ func runServe(args []string) {
 	watchInterval := fs.Duration("watch-interval", envDuration("OKF_WIKI_WATCH_INTERVAL", time.Second), "how often to poll for changes with --watch")
 	mcp := fs.Bool("mcp", envBool("OKF_WIKI_MCP", false), "serve the read-only MCP endpoint under the base")
 	mcpPrefix := fs.String("mcp-prefix", envAllowEmpty("OKF_WIKI_MCP_PREFIX", "_"), "path segment before mcp; empty mounts at <base>/mcp")
+	publicURL := fs.String("public-url", env("OKF_WIKI_PUBLIC_URL", ""), "absolute URL the base is published at, for MCP result links")
+	trustForwarded := fs.Bool("trust-forwarded", envBool("OKF_WIKI_TRUST_FORWARDED", false), "derive MCP result links from a proxy's forwarded headers")
 	fs.Parse(reorderArgs(args, fs))
 	applyPositional(fs, cfg)
 	prefix, err := wiki.NormalizeMCPPrefix(*mcpPrefix)
@@ -197,7 +208,7 @@ func runServe(args []string) {
 		MCPPrefix: prefix,
 	}
 	if *mcp {
-		s, err := newLocalMCPServer(cfg.Out, cfg.Base)
+		s, err := newLocalMCPServer(cfg.Out, cfg.Base, *publicURL, *trustForwarded)
 		if err != nil {
 			fatal(err)
 		}

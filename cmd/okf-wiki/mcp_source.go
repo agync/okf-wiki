@@ -41,8 +41,12 @@ func (t *tokenFlagMap) Set(value string) error {
 }
 
 // buildMCPSources turns repeated --source values into readers. With no
-// --source it keeps the historical single local output source.
-func buildMCPSources(out, base string, sources []string, tokens map[string]string) ([]mcpSource, time.Duration, error) {
+// --source it keeps the historical single local output source. publicURL is
+// where that local render base is published; a remote source carries its own.
+func buildMCPSources(out, base, publicURL string, sources []string, tokens map[string]string) ([]mcpSource, time.Duration, error) {
+	if publicURL != "" && len(sources) > 0 {
+		return nil, 0, fmt.Errorf("--public-url applies to the local render; a --source carries its own URL")
+	}
 	if len(sources) == 0 {
 		siteDir, err := (wiki.Config{Out: out, Base: base}).SiteDir(out)
 		if err != nil {
@@ -58,7 +62,15 @@ func buildMCPSources(out, base string, sources []string, tokens map[string]strin
 		if !strings.HasSuffix(localBase, "/") {
 			localBase += "/"
 		}
-		return []mcpSource{{name: "local", base: localBase, basePath: localBase, read: read}}, 0, nil
+		linkBase := localBase
+		if publicURL != "" {
+			u, err := wiki.ParseBaseURL(publicURL)
+			if err != nil {
+				return nil, 0, fmt.Errorf("--public-url: %w", err)
+			}
+			linkBase = u.String()
+		}
+		return []mcpSource{{name: "local", base: linkBase, basePath: localBase, read: read}}, 0, nil
 	}
 	seen := make(map[string]bool)
 	var specs []mcpSource

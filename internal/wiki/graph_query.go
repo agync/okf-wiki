@@ -38,16 +38,18 @@ type NeighborsResponse struct {
 	Nodes     []GraphNodeInfo `json:"nodes"`
 	Edges     []GraphEdgeInfo `json:"edges"`
 	Truncated bool            `json:"truncated,omitempty"`
+	URLNote   string          `json:"urlNote,omitempty"`
 }
 
 // PathResponse is the shortest undirected path between two pages.
 type PathResponse struct {
-	From   GraphNodeInfo   `json:"from"`
-	To     GraphNodeInfo   `json:"to"`
-	Found  bool            `json:"found"`
-	Length int             `json:"length"`
-	Nodes  []GraphNodeInfo `json:"nodes"`
-	Edges  []GraphEdgeInfo `json:"edges"`
+	From    GraphNodeInfo   `json:"from"`
+	To      GraphNodeInfo   `json:"to"`
+	Found   bool            `json:"found"`
+	Length  int             `json:"length"`
+	Nodes   []GraphNodeInfo `json:"nodes"`
+	Edges   []GraphEdgeInfo `json:"edges"`
+	URLNote string          `json:"urlNote,omitempty"`
 }
 
 // GraphCorpus is a rendered graph.json plus an older-catalogue fallback for

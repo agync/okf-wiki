@@ -13,7 +13,9 @@ import (
 	"github.com/agync/okf-wiki/internal/wiki"
 )
 
-func testMCPServer(t *testing.T) *mcpServer {
+// renderTestWiki renders a one-page wiki under /wiki/ and returns the output
+// root.
+func renderTestWiki(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := writeTestPage(filepath.Join(dir, "index.md"), "# Home\n\n## Install\n\nThe install guide starts here.\n"); err != nil {
@@ -27,8 +29,14 @@ func testMCPServer(t *testing.T) *mcpServer {
 	if err := r.RenderAll(out); err != nil {
 		t.Fatal(err)
 	}
+	return out
+}
+
+func testMCPServer(t *testing.T) *mcpServer {
+	t.Helper()
+	out := renderTestWiki(t)
 	siteDir := filepath.Join(out, "wiki")
-	s, err := newLocalMCPServer(out, "/wiki/")
+	s, err := newLocalMCPServer(out, "/wiki/", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,17 +414,17 @@ func TestMCPHTTPHandler(t *testing.T) {
 
 func TestBuildMCPSources(t *testing.T) {
 	t.Setenv("DOCS_TOKEN", "secret")
-	specs, ttl, err := buildMCPSources("", "/wiki/", []string{"docs=http://127.0.0.1:9/wiki/"}, map[string]string{"docs": "DOCS_TOKEN"})
+	specs, ttl, err := buildMCPSources("", "/wiki/", "", []string{"docs=http://127.0.0.1:9/wiki/"}, map[string]string{"docs": "DOCS_TOKEN"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(specs) != 1 || specs[0].name != "docs" || specs[0].basePath != "/wiki/" || ttl != 30*time.Second {
 		t.Fatalf("specs = %+v, ttl = %s", specs, ttl)
 	}
-	if _, _, err := buildMCPSources("", "/wiki/", []string{"docs=http://example.invalid/wiki/"}, map[string]string{"missing": "DOCS_TOKEN"}); err == nil {
+	if _, _, err := buildMCPSources("", "/wiki/", "", []string{"docs=http://example.invalid/wiki/"}, map[string]string{"missing": "DOCS_TOKEN"}); err == nil {
 		t.Error("an unknown source token was accepted")
 	}
-	if specs, ttl, err := buildMCPSources("", "/wiki/", nil, nil); err != nil || len(specs) != 1 || specs[0].name != "local" || ttl != 0 {
+	if specs, ttl, err := buildMCPSources("", "/wiki/", "", nil, nil); err != nil || len(specs) != 1 || specs[0].name != "local" || ttl != 0 {
 		t.Errorf("local source = %+v, ttl %s, err %v", specs, ttl, err)
 	}
 }
