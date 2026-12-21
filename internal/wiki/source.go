@@ -1,6 +1,7 @@
 package wiki
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -25,27 +26,43 @@ type HTTPSource struct {
 	client *http.Client
 }
 
-// NewHTTPSource validates a base URL and prepares a reader. HTTPS is not
-// required: private deployments often use HTTP behind a tailnet or proxy.
-func NewHTTPSource(base, token string) (*HTTPSource, error) {
-	u, err := url.Parse(strings.TrimSpace(base))
+var errURLCredentials = errors.New("URL must not contain credentials")
+
+// ParseBaseURL validates the absolute http or https URL a wiki base is
+// published at, and returns it as a directory with no query, fragment or
+// credentials. HTTPS is not required: private deployments often use HTTP
+// behind a tailnet or proxy.
+func ParseBaseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, fmt.Errorf("parse source URL: %w", err)
+		return nil, fmt.Errorf("parse URL: %w", err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("source URL must be http or https: %q", base)
+		return nil, fmt.Errorf("URL must be http or https: %q", raw)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("source URL has no host: %q", base)
+		return nil, fmt.Errorf("URL has no host: %q", raw)
 	}
 	if u.User != nil {
-		return nil, fmt.Errorf("source URL must not contain credentials; use --source-token")
+		return nil, errURLCredentials
 	}
 	if !strings.HasSuffix(u.Path, "/") {
 		u.Path += "/"
 	}
 	u.RawQuery = ""
 	u.Fragment = ""
+	return u, nil
+}
+
+// NewHTTPSource validates a base URL and prepares a reader.
+func NewHTTPSource(base, token string) (*HTTPSource, error) {
+	u, err := ParseBaseURL(base)
+	if err != nil {
+		if errors.Is(err, errURLCredentials) {
+			return nil, fmt.Errorf("source %w; use --source-token", err)
+		}
+		return nil, fmt.Errorf("source %w", err)
+	}
 	return &HTTPSource{
 		base:  u,
 		token: token,
@@ -267,12 +284,12 @@ func inferPageBase(pages []SearchPage) string {
 }
 
 func resolveSourceURL(base, renderBase, raw string) string {
-	if raw == "" || strings.Contains(raw, "://") {
+	if raw == "" || isAbsoluteURL(raw) {
 		return raw
 	}
 	// Local sources already carry the URL mode the renderer chose, including
 	// relative URLs for an offline folder.
-	if !strings.Contains(base, "://") {
+	if !isAbsoluteURL(base) {
 		return raw
 	}
 	if renderBase != "" && strings.HasPrefix(raw, renderBase) {
@@ -288,6 +305,40 @@ func resolveSourceURL(base, renderBase, raw string) string {
 		return raw
 	}
 	return b.ResolveReference(r).String()
+}
+
+// WithBase returns a view of f in which every source that has no published
+// URL resolves its links against base, an absolute URL for its render base.
+// The loaded corpora are shared; only the base differs.
+func (f *Federator) WithBase(base string) *Federator {
+	out := &Federator{Sources: make([]*AgentSource, 0, len(f.Sources)), byName: make(map[string]*AgentSource, len(f.Sources))}
+	for _, s := range f.Sources {
+		if !isAbsoluteURL(s.Base) {
+			c := *s
+			c.Base = base
+			s = &c
+		}
+		out.Sources = append(out.Sources, s)
+		out.byName[s.Name] = s
+	}
+	return out
+}
+
+// RelativeURLNote labels a response whose links are paths. A path has no host,
+// and a model left to guess one fetches a site that does not exist.
+const RelativeURLNote = "url and markdownUrl are paths on the wiki's own site; this server does not know its host, so do not add one. To read a result, call read_page with its pageId, or read_section with its pageId and anchor."
+
+func isAbsoluteURL(u string) bool {
+	return strings.Contains(u, "://")
+}
+
+func urlNote(sources []*AgentSource) string {
+	for _, s := range sources {
+		if !isAbsoluteURL(s.Base) {
+			return RelativeURLNote
+		}
+	}
+	return ""
 }
 
 func (f *Federator) Source(name string) (*AgentSource, error) {
@@ -353,6 +404,7 @@ func (f *Federator) Search(query string, opts SearchOptions, sources []string) (
 		if len(resp.Results) > limit {
 			resp.Results = resp.Results[:limit]
 		}
+		resp.URLNote = urlNote(selected)
 		return resp, nil
 	}
 	all := []SearchResult{}
@@ -388,7 +440,10 @@ func (f *Federator) Search(query string, opts SearchOptions, sources []string) (
 	if len(all) > limit {
 		all = all[:limit]
 	}
-	return SearchResponse{Query: strings.TrimSpace(strings.ToLower(query)), Total: total, Results: all, Errors: errs}, nil
+	return SearchResponse{
+		Query: strings.TrimSpace(strings.ToLower(query)), Total: total, Results: all, Errors: errs,
+		URLNote: urlNote(selected),
+	}, nil
 }
 
 // Similar plans a capture against the selected sources and returns one ranked
@@ -429,6 +484,7 @@ func (f *Federator) Similar(text string, opts SimilarOptions, sources []string) 
 		if len(resp.Candidates) > limit {
 			resp.Candidates = resp.Candidates[:limit]
 		}
+		resp.URLNote = urlNote(selected)
 		return resp, nil
 	}
 	all := []SimilarCandidate{}
@@ -474,6 +530,7 @@ func (f *Federator) Similar(text string, opts SimilarOptions, sources []string) 
 	return SimilarResponse{
 		Verdict: verdict, Threshold: threshold, Total: total,
 		Tokens: tokens, Truncated: truncated, Candidates: all, Errors: errs,
+		URLNote: urlNote(selected),
 	}, nil
 }
 
@@ -490,7 +547,7 @@ func (f *Federator) ContextFor(query string, opts SearchOptions, maxTokens int, 
 	if maxTokens > maxReadTokens {
 		maxTokens = maxReadTokens
 	}
-	out := ContextResponse{Query: resp.Query, Total: resp.Total, Results: []ContextResult{}}
+	out := ContextResponse{Query: resp.Query, Total: resp.Total, Results: []ContextResult{}, URLNote: resp.URLNote}
 	remaining := maxTokens
 	for _, result := range resp.Results {
 		if remaining <= 0 {
@@ -596,6 +653,7 @@ func (f *Federator) Neighbors(source, pageID string, depth int, kinds []string) 
 	for i := range resp.Nodes {
 		resp.Nodes[i].URL = resolveSourceURL(s.Base, s.Corpus.Base, resp.Nodes[i].URL)
 	}
+	resp.URLNote = urlNote([]*AgentSource{s})
 	return resp, nil
 }
 
@@ -613,6 +671,7 @@ func (f *Federator) Path(source, from, to string, maxDepth int, kinds []string) 
 	for i := range resp.Nodes {
 		resp.Nodes[i].URL = resolveSourceURL(s.Base, s.Corpus.Base, resp.Nodes[i].URL)
 	}
+	resp.URLNote = urlNote([]*AgentSource{s})
 	return resp, nil
 }
 

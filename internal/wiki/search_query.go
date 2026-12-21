@@ -49,6 +49,7 @@ type SearchResponse struct {
 	Total   int            `json:"total"`
 	Results []SearchResult `json:"results"`
 	Errors  []string       `json:"errors,omitempty"`
+	URLNote string         `json:"urlNote,omitempty"`
 }
 
 // SearchCorpus is a rendered site's search files plus its optional page

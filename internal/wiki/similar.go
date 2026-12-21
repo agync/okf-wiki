@@ -115,6 +115,7 @@ type SimilarResponse struct {
 	Truncated  bool               `json:"truncated,omitempty"`
 	Candidates []SimilarCandidate `json:"candidates"`
 	Errors     []string           `json:"errors,omitempty"`
+	URLNote    string             `json:"urlNote,omitempty"`
 }
 
 // Similar plans a capture against an already rendered wiki. The corpus is the

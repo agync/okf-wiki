@@ -34,6 +34,8 @@ Resolution order is flag, then environment variable, then default.
 | `--watch-interval` | `OKF_WIKI_WATCH_INTERVAL` | `1s` | How often `--watch` polls for changes (serve only) |
 | `--mcp` | `OKF_WIKI_MCP` | `false` | Serve the read-only MCP endpoint under the base (serve only) |
 | `--mcp-prefix` | `OKF_WIKI_MCP_PREFIX` | `_` | Segment before `mcp`; empty mounts at `<base>/mcp` (serve only) |
+| `--public-url` | `OKF_WIKI_PUBLIC_URL` | empty | Absolute URL the base is published at, for MCP result links (serve and mcp) |
+| `--trust-forwarded` | `OKF_WIKI_TRUST_FORWARDED` | `false` | Build MCP result links from a proxy's forwarded headers when `--public-url` is unset (serve only) |
 
 `--multi-site` turns the content directory from one bundle into a tree of
 them. A directory holding an `index.md` is a wiki and is rendered at the path
@@ -110,6 +112,14 @@ the same URL, so an empty prefix can shadow a section named `mcp`, and `api` can
 shadow `api/mcp`. The
 endpoint has no authentication and no TLS, like the wiki beside it; it follows
 `--addr` and is loopback by default. See [MCP server](../usage/mcp.md).
+
+`--public-url` is the absolute address a person opens the base at, such as
+`https://docs.example.com/wiki/`. MCP results then carry full links instead of
+paths. `--trust-forwarded` derives that address per request from
+`X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Prefix`, or the
+`Forwarded` header, when no `--public-url` is set. Any client can send those
+headers, so turn it on only behind a proxy that sets them. See
+[Result links](../usage/mcp.md#result-links).
 
 ## Endpoints
 

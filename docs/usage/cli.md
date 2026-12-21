@@ -141,8 +141,9 @@ such as `api`, for `<base>/api/mcp`. The endpoint path wins over a section at
 the same URL, so a prefix can shadow a section directory of that name. It reads
 the render `serve` just produced, and reloads before each tool call, so it
 follows `--watch`. Like the wiki, it has no authentication and binds loopback by
-default. `OKF_WIKI_MCP=true` is the container equivalent. See
-[MCP server](mcp.md).
+default. `OKF_WIKI_MCP=true` is the container equivalent. Result links are
+paths unless `--public-url` names the published address, or `--trust-forwarded`
+lets a proxy's forwarded headers name it. See [MCP server](mcp.md).
 
 ## Multi-site trees
 
