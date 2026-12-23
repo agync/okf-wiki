@@ -40,8 +40,11 @@ it. No editor, no database, no auth; the Markdown stays the source of truth.
 
 - **Search without a service.** `Cmd/Ctrl-K` over a build-time index, grouped
   by section, or by wiki in a multi-site tree.
-- **Diagrams without a network.** Mermaid with ELK layout, a pan/zoom
-  lightbox, and a runtime bundled into the image.
+- **Diagrams and charts without a network.** Mermaid with ELK layout, Vega-Lite
+  charts from inline data or bundle CSV/JSON files, a pan/zoom lightbox, and
+  lazy runtimes bundled into the image and release archives.
+- **Image galleries.** `gallery` fences render a framed carousel with keyboard
+  navigation and a full-screen viewer.
 - **A navigable graph.** Section clusters, semantic zoom, path finding, and
   search-to-graph.
 - **Agent-ready.** `llms.txt`, `pages.json`, Markdown sources, and a read-only
@@ -160,15 +163,15 @@ contract.
 ## GitHub Actions
 
 ```yaml
-- uses: agync/okf-wiki/action@main
+- uses: agync/okf-wiki/action@v1
   with:
     content: docs
     deploy: true    # omit to build only
 ```
 
 The base path comes from the repository name, so a project site publishes under
-`/<repo>` unconfigured. `@main` tracks the branch until a stable `v1` tag is
-published. See [docs/usage/github-action.md](docs/usage/github-action.md).
+`/<repo>` unconfigured. `@v1` tracks the latest `v1` release; pin `@v1.7.0` for
+an immutable release. See [docs/usage/github-action.md](docs/usage/github-action.md).
 
 ## Documentation
 

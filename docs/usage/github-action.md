@@ -11,16 +11,15 @@ The `okf-wiki` action renders an OKF bundle in a workflow and, optionally,
 publishes it to GitHub Pages. It runs the published image, so a consumer needs
 neither a Go toolchain nor a diagram bundle build.
 
-The examples use `@main` until the first release. After that, pin `@v1.0.0` for
-an immutable release, or use `@v1.0` and `@v1`, which float to the newest patch
-and are repointed on every release.
+Pin `@v1.7.0` for an immutable release, or use `@v1.7` and `@v1`, which float
+to the newest compatible release and are repointed when a release ships.
 
 ## Render only
 
 ```yaml
 - uses: actions/checkout@v7
 
-- uses: agync/okf-wiki/action@main
+- uses: agync/okf-wiki/action@v1
   with:
     content: docs
 ```
@@ -65,7 +64,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - id: deploy
-        uses: agync/okf-wiki/action@main
+        uses: agync/okf-wiki/action@v1
         with:
           content: docs
           deploy: true
