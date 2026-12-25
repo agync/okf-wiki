@@ -20,13 +20,27 @@ const agentVersion = 1
 // choosing what to read. It carries discovery metadata and links, not page
 // text, so it stays small beside the search and graph catalogues.
 type AgentManifest struct {
-	Version     int         `json:"version"`
-	OKFVersion  string      `json:"okfVersion,omitempty"`
-	Title       string      `json:"title,omitempty"`
-	Description string      `json:"description,omitempty"`
-	License     string      `json:"license,omitempty"`
-	GeneratedAt string      `json:"generatedAt,omitempty"`
-	Pages       []AgentPage `json:"pages"`
+	Version     int              `json:"version"`
+	OKFVersion  string           `json:"okfVersion,omitempty"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description,omitempty"`
+	License     string           `json:"license,omitempty"`
+	GeneratedAt string           `json:"generatedAt,omitempty"`
+	Interfaces  *AgentInterfaces `json:"interfaces,omitempty"`
+	Pages       []AgentPage      `json:"pages"`
+}
+
+// AgentInterfaces names the machine-readable files and optional endpoints
+// published beside pages.json. File paths resolve against the manifest's base.
+type AgentInterfaces struct {
+	LLMS          string `json:"llms,omitempty"`
+	Graph         string `json:"graph,omitempty"`
+	SearchIndex   string `json:"searchIndex,omitempty"`
+	SearchContent string `json:"searchContent,omitempty"`
+	Changes       string `json:"changes,omitempty"`
+	Health        string `json:"health,omitempty"`
+	Bundle        string `json:"bundle,omitempty"`
+	MCP           string `json:"mcp,omitempty"`
 }
 
 // AgentPage is one content page in the manifest. URL and MarkdownURL locate the
@@ -150,16 +164,33 @@ func agentHeadings(p Page) []AgentHeading {
 	return out
 }
 
+func (r *Renderer) agentInterfaces(includeBundle bool) *AgentInterfaces {
+	base := r.agentURLBase()
+	ifaces := &AgentInterfaces{
+		LLMS:          base + "llms.txt",
+		Graph:         base + "graph.json",
+		SearchIndex:   base + "search-index.json",
+		SearchContent: base + "search-content.json",
+		Changes:       base + "changes.json",
+		Health:        base + "health.json",
+		MCP:           r.activeMCPURL(),
+	}
+	if includeBundle && r.cfg.Bundle {
+		ifaces.Bundle = base + bundleName
+	}
+	return ifaces
+}
+
 // AgentJSON returns the compact pages.json manifest.
 func (r *Renderer) AgentJSON() ([]byte, error) {
 	title, description := r.siteTitle, r.siteDescription
 	if title == "" {
 		title = r.cfg.Brand.Title
 	}
-	return r.manifestJSON(r.AgentPages(), title, description, r.generatedAt)
+	return r.manifestJSON(r.AgentPages(), title, description, r.generatedAt, true)
 }
 
-func (r *Renderer) manifestJSON(pages []AgentPage, title, description, generatedAt string) ([]byte, error) {
+func (r *Renderer) manifestJSON(pages []AgentPage, title, description, generatedAt string, includeBundle bool) ([]byte, error) {
 	if pages == nil {
 		pages = []AgentPage{}
 	}
@@ -170,18 +201,38 @@ func (r *Renderer) manifestJSON(pages []AgentPage, title, description, generated
 		Description: description,
 		License:     r.bundleLicense,
 		GeneratedAt: generatedAt,
+		Interfaces:  r.agentInterfaces(includeBundle),
 		Pages:       pages,
 	})
 }
 
+type agentLLMSOptions struct {
+	MCPURL    string
+	HasBundle bool
+}
+
 // agentLLMS returns llms.txt for a bundle or one wiki. It is a discovery
-// document: one link per page to the Markdown source, grouped by section, with
-// the page's description where one exists. It deliberately carries no page
-// text, so an agent can choose a page before paying for its content.
-func agentLLMS(title, description string, pages []AgentPage) string {
+// document: brief guidance, published interfaces, and one link per page to the
+// Markdown source, grouped by section, with the page's description where one
+// exists. It deliberately carries no page text, so an agent can choose a page
+// before paying for its content.
+func agentLLMS(title, description string, pages []AgentPage, opts agentLLMSOptions) string {
 	var b strings.Builder
 	writeAgentHeader(&b, title, description)
-	b.WriteString("Machine-readable page list: [pages.json](pages.json).\n\n")
+	if opts.MCPURL != "" {
+		fmt.Fprintf(&b, "An MCP server is available at `%s` (read-only JSON-RPC). Prefer its `context_for`, `search_wiki`, `read_section`, `read_page`, `neighbors`, `path`, `suggest_pages`, `changes`, and `health` tools over fetching raw files. Without MCP, fetch the Markdown (.md) links below instead of HTML pages, and use [pages.json](pages.json) to filter pages, resolve heading anchors (`url#anchor`), and check `contentHash` before re-reading.\n\n", opts.MCPURL)
+		fmt.Fprintf(&b, "- MCP endpoint: `%s` (read-only JSON-RPC)\n", opts.MCPURL)
+	} else {
+		b.WriteString("Fetch the Markdown (.md) links below instead of HTML pages. Use [pages.json](pages.json) to filter pages, resolve heading anchors (`url#anchor`), and check `contentHash` before re-reading.\n\n")
+	}
+	b.WriteString("- [pages.json](pages.json): Page manifest with IDs, tags, status, trust, sources, headings, and content hashes.\n")
+	b.WriteString("- [graph.json](graph.json): Structural graph of links, tags, frontmatter path edges, and page order.\n")
+	b.WriteString("- [changes.json](changes.json): Pages added, changed, or removed in the latest render.\n")
+	b.WriteString("- [health.json](health.json): Broken links, orphans, tag-only pages, cycles, stale pages, and hubs.\n")
+	if opts.HasBundle {
+		b.WriteString("- [okf-bundle.zip](okf-bundle.zip): Complete source OKF bundle archive.\n")
+	}
+	b.WriteByte('\n')
 
 	lastSection := "\x00"
 	for _, p := range pages {
@@ -215,15 +266,16 @@ func writeAgentHeader(b *strings.Builder, title, description string) {
 // writeAgentFiles writes pages.json and llms.txt into one wiki directory. Every
 // wiki of a tree writes its own, so a client can be pointed at one wiki.
 func (r *Renderer) writeAgentFiles(dir, title, description, generatedAt string, pages []AgentPage) error {
-	if err := r.writeAgentManifest(dir, title, description, generatedAt, pages); err != nil {
+	if err := r.writeAgentManifest(dir, title, description, generatedAt, pages, true); err != nil {
 		return err
 	}
-	return writeAgentLLMS(dir, agentLLMS(title, description, pages))
+	opts := agentLLMSOptions{MCPURL: r.activeMCPURL(), HasBundle: r.cfg.Bundle}
+	return writeAgentLLMS(dir, agentLLMS(title, description, pages, opts))
 }
 
 // writeAgentManifest writes pages.json: the page table without page text.
-func (r *Renderer) writeAgentManifest(dir, title, description, generatedAt string, pages []AgentPage) error {
-	manifest, err := r.manifestJSON(pages, title, description, generatedAt)
+func (r *Renderer) writeAgentManifest(dir, title, description, generatedAt string, pages []AgentPage, includeBundle bool) error {
+	manifest, err := r.manifestJSON(pages, title, description, generatedAt, includeBundle)
 	if err != nil {
 		return err
 	}
@@ -248,10 +300,19 @@ type agentSiteLink struct {
 // to one wiki's own llms.txt, so an agent reads the page list of the wiki it
 // needs rather than every page in the tree. The aggregate pages.json stays
 // beside it for a client that wants the whole table at once.
-func agentTreeLLMS(title, description string, sites []agentSiteLink) string {
+func agentTreeLLMS(title, description string, sites []agentSiteLink, opts agentLLMSOptions) string {
 	var b strings.Builder
 	writeAgentHeader(&b, title, description)
-	b.WriteString("Each line links to one wiki's llms.txt, which lists that wiki's pages. The tree's full page table is [pages.json](pages.json).\n\n")
+	if opts.MCPURL != "" {
+		fmt.Fprintf(&b, "An MCP server is available at `%s` (read-only JSON-RPC). Prefer its `context_for`, `search_wiki`, `read_section`, `read_page`, `neighbors`, `path`, `suggest_pages`, `changes`, and `health` tools over fetching raw files. Without MCP, start with one wiki's `llms.txt` below rather than the aggregate manifest unless filtering across every wiki, fetch `.md` links instead of HTML, and use `pages.json` for IDs, anchors, and `contentHash` caching.\n\n", opts.MCPURL)
+		fmt.Fprintf(&b, "- MCP endpoint: `%s` (read-only JSON-RPC)\n", opts.MCPURL)
+	} else {
+		b.WriteString("Start with one wiki's `llms.txt` below rather than the aggregate manifest unless filtering across every wiki. Fetch each page's `.md` link instead of HTML, and use `pages.json` for IDs, tags, trust, sources, heading anchors (`url#anchor`), and `contentHash` caching.\n\n")
+	}
+	b.WriteString("- [pages.json](pages.json): Aggregate page manifest across every wiki (namespaced IDs).\n")
+	b.WriteString("- [graph.json](graph.json): Aggregate structural graph across every wiki, including cross-wiki links.\n")
+	b.WriteString("- [changes.json](changes.json): Aggregate pages added, changed, or removed in the latest render.\n")
+	b.WriteString("- [health.json](health.json): Aggregate structural health, including broken cross-wiki links.\n\n")
 	if len(sites) == 0 {
 		return b.String()
 	}
@@ -279,10 +340,11 @@ func (r *Renderer) writeTreeAgentFiles(out string, root *siteNode) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := r.writeAgentManifest(dir, title, description, r.generatedAt, r.aggregatedPages); err != nil {
+	if err := r.writeAgentManifest(dir, title, description, r.generatedAt, r.aggregatedPages, false); err != nil {
 		return err
 	}
-	if err := writeAgentLLMS(dir, agentTreeLLMS(title, description, r.treeSites)); err != nil {
+	opts := agentLLMSOptions{MCPURL: r.activeMCPURL()}
+	if err := writeAgentLLMS(dir, agentTreeLLMS(title, description, r.treeSites, opts)); err != nil {
 		return err
 	}
 	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, r.crossBroken...)

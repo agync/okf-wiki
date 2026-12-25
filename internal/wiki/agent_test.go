@@ -76,13 +76,36 @@ Install it.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if m.Interfaces == nil {
+		t.Fatalf("manifest has no interfaces: %+v", m)
+	}
+	wantIfaces := AgentInterfaces{
+		LLMS:          "/wiki/llms.txt",
+		Graph:         "/wiki/graph.json",
+		SearchIndex:   "/wiki/search-index.json",
+		SearchContent: "/wiki/search-content.json",
+		Changes:       "/wiki/changes.json",
+		Health:        "/wiki/health.json",
+	}
+	if *m.Interfaces != wantIfaces {
+		t.Errorf("interfaces = %+v, want %+v", *m.Interfaces, wantIfaces)
+	}
 	for _, want := range []string{
 		"# Home",
-		"Machine-readable page list: [pages.json](pages.json).",
+		"Fetch the Markdown (.md) links below instead of HTML pages.",
+		"[pages.json](pages.json)",
+		"[graph.json](graph.json)",
+		"[changes.json](changes.json)",
+		"[health.json](health.json)",
 		"- [Home](/wiki/index.md): Start here.",
 	} {
 		if !strings.Contains(string(llms), want) {
 			t.Errorf("llms.txt is missing %q:\n%s", want, llms)
+		}
+	}
+	for _, unwanted := range []string{"MCP endpoint", "okf-bundle.zip"} {
+		if strings.Contains(string(llms), unwanted) {
+			t.Errorf("llms.txt unexpectedly contains %q:\n%s", unwanted, llms)
 		}
 	}
 }
@@ -103,12 +126,21 @@ func TestAgentManifestOffline(t *testing.T) {
 	if len(m.Pages) != 1 || m.Pages[0].URL != "./index.html" || m.Pages[0].MarkdownURL != "./index.md" {
 		t.Fatalf("offline page links = %+v", m.Pages)
 	}
+	if m.Interfaces == nil || m.Interfaces.LLMS != "./llms.txt" || m.Interfaces.Graph != "./graph.json" ||
+		m.Interfaces.SearchIndex != "./search-index.json" || m.Interfaces.SearchContent != "./search-content.json" ||
+		m.Interfaces.Changes != "./changes.json" || m.Interfaces.Health != "./health.json" ||
+		m.Interfaces.MCP != "" {
+		t.Errorf("offline interfaces = %+v", m.Interfaces)
+	}
 	llms, err := os.ReadFile(filepath.Join(out, "wiki", "llms.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(llms), "](./index.md)") {
 		t.Errorf("offline llms.txt has no relative Markdown link:\n%s", llms)
+	}
+	if strings.Contains(string(llms), "MCP endpoint") {
+		t.Errorf("offline llms.txt advertises MCP:\n%s", llms)
 	}
 }
 
@@ -167,14 +199,27 @@ func TestAgentManifestMultiSite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"(alpha/llms.txt)", "(beta/llms.txt)", "1 page"} {
+	if m.Interfaces == nil || m.Interfaces.Graph != "/family/graph.json" || m.Interfaces.Bundle != "" || m.Interfaces.MCP != "" {
+		t.Errorf("tree interfaces = %+v", m.Interfaces)
+	}
+	for _, want := range []string{
+		"Start with one wiki's `llms.txt`",
+		"[pages.json](pages.json)",
+		"[graph.json](graph.json)",
+		"[changes.json](changes.json)",
+		"[health.json](health.json)",
+		"(alpha/llms.txt)",
+		"(beta/llms.txt)",
+		"1 page",
+	} {
 		if !strings.Contains(string(llms), want) {
 			t.Errorf("tree llms.txt is missing %q:\n%s", want, llms)
 		}
 	}
-	// The tree file is a router: it names wikis, not their pages.
-	if strings.Contains(string(llms), "index.md") {
-		t.Errorf("tree llms.txt lists pages instead of wikis:\n%s", llms)
+	for _, unwanted := range []string{"index.md", "okf-bundle.zip", "MCP endpoint"} {
+		if strings.Contains(string(llms), unwanted) {
+			t.Errorf("tree llms.txt unexpectedly contains %q:\n%s", unwanted, llms)
+		}
 	}
 }
 
@@ -309,7 +354,7 @@ func TestAgentLLMSEscapesDestinations(t *testing.T) {
 	llms := agentLLMS("Wiki", "", []AgentPage{{
 		Title:       "Spaced",
 		MarkdownURL: "/wiki/my page.md",
-	}})
+	}}, agentLLMSOptions{})
 	if !strings.Contains(llms, "(/wiki/my%20page.md)") {
 		t.Errorf("llms.txt destination was not escaped:\n%s", llms)
 	}
@@ -322,7 +367,7 @@ func TestAgentTreeLLMSRoutesToEachWiki(t *testing.T) {
 		{Rel: "alpha", Title: "Alpha", Description: "The alpha wiki.", Pages: 1},
 		{Rel: "my group/beta", Title: "Beta", Pages: 3},
 		{Rel: "odd%20name#q", Title: "Odd", Pages: 2},
-	})
+	}, agentLLMSOptions{})
 	for _, want := range []string{
 		"# Tree",
 		"> All the wikis.",
@@ -391,11 +436,189 @@ func TestAgentManifestOfflineTree(t *testing.T) {
 	if len(own.Pages) != 1 || own.Pages[0].MarkdownURL != "./index.md" || own.Pages[0].URL != "./index.html" {
 		t.Errorf("offline per-wiki links = %+v, want links from the wiki base", own.Pages)
 	}
+	if m.Interfaces == nil || m.Interfaces.LLMS != "./llms.txt" || m.Interfaces.Bundle != "" || m.Interfaces.MCP != "" {
+		t.Errorf("offline tree interfaces = %+v", m.Interfaces)
+	}
+	if own.Interfaces == nil || own.Interfaces.LLMS != "./llms.txt" || own.Interfaces.Graph != "./graph.json" || own.Interfaces.MCP != "" {
+		t.Errorf("offline per-wiki interfaces = %+v", own.Interfaces)
+	}
 	llms, err := os.ReadFile(filepath.Join(out, "family", "alpha", "llms.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(llms), "](./index.md)") {
 		t.Errorf("offline per-wiki llms.txt is not relative to its own base:\n%s", llms)
+	}
+}
+
+// TestAgentBundleAndMCPInterfaces verifies that optional bundle and MCP
+// entries appear only where those surfaces exist: bundle stays off the tree
+// aggregate, while MCP propagates to every wiki and the tree router.
+func TestAgentBundleAndMCPInterfaces(t *testing.T) {
+	singleDir := t.TempDir()
+	mustWrite(t, filepath.Join(singleDir, "index.md"), "---\ntitle: Home\n---\n# Home\n")
+	singleOut := t.TempDir()
+	const mcpURL = "https://mcp.example.com/mcp"
+	r, err := New(Config{
+		Content: singleDir,
+		Base:    "/wiki/",
+		Brand:   Brand{Name: "t"},
+		Bundle:  true,
+		MCPURL:  mcpURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RenderAll(singleOut); err != nil {
+		t.Fatal(err)
+	}
+	single := readAgentManifest(t, filepath.Join(singleOut, "wiki", "pages.json"))
+	if single.Interfaces == nil || single.Interfaces.Bundle != "/wiki/okf-bundle.zip" || single.Interfaces.MCP != mcpURL {
+		t.Errorf("single interfaces = %+v", single.Interfaces)
+	}
+	singleLLMS, err := os.ReadFile(filepath.Join(singleOut, "wiki", "llms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"An MCP server is available at `" + mcpURL + "`",
+		"`context_for`",
+		"- MCP endpoint: `" + mcpURL + "`",
+		"- [okf-bundle.zip](okf-bundle.zip):",
+	} {
+		if !strings.Contains(string(singleLLMS), want) {
+			t.Errorf("single llms.txt missing %q:\n%s", want, singleLLMS)
+		}
+	}
+
+	treeDir := t.TempDir()
+	mustMkdir(t, filepath.Join(treeDir, "alpha"))
+	mustWrite(t, filepath.Join(treeDir, "alpha", "index.md"), "---\ntitle: Alpha\n---\n# Alpha\n")
+	treeOut := t.TempDir()
+	tr, err := New(Config{
+		Content:   treeDir,
+		Base:      "/family/",
+		Brand:     Brand{Name: "t"},
+		MultiSite: true,
+		Bundle:    true,
+		MCPURL:    "/family/_/mcp",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.RenderSites(treeOut); err != nil {
+		t.Fatal(err)
+	}
+	agg := readAgentManifest(t, filepath.Join(treeOut, "family", "pages.json"))
+	if agg.Interfaces == nil || agg.Interfaces.Bundle != "" || agg.Interfaces.MCP != "/family/_/mcp" {
+		t.Errorf("tree aggregate interfaces = %+v, want no bundle and MCP set", agg.Interfaces)
+	}
+	aggLLMS, err := os.ReadFile(filepath.Join(treeOut, "family", "llms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aggLLMS), "- MCP endpoint: `/family/_/mcp`") {
+		t.Errorf("tree llms.txt missing MCP endpoint:\n%s", aggLLMS)
+	}
+	if strings.Contains(string(aggLLMS), "okf-bundle.zip") {
+		t.Errorf("tree llms.txt unexpectedly lists okf-bundle.zip:\n%s", aggLLMS)
+	}
+	alpha := readAgentManifest(t, filepath.Join(treeOut, "family", "alpha", "pages.json"))
+	if alpha.Interfaces == nil || alpha.Interfaces.Bundle != "/family/alpha/okf-bundle.zip" || alpha.Interfaces.MCP != "/family/_/mcp" {
+		t.Errorf("alpha interfaces = %+v", alpha.Interfaces)
+	}
+	alphaLLMS, err := os.ReadFile(filepath.Join(treeOut, "family", "alpha", "llms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(alphaLLMS), "- [okf-bundle.zip](okf-bundle.zip):") || !strings.Contains(string(alphaLLMS), "- MCP endpoint: `/family/_/mcp`") {
+		t.Errorf("alpha llms.txt missing bundle or MCP:\n%s", alphaLLMS)
+	}
+
+	// A root wiki in multi-site mode owns its own archive and MCP link.
+	rootDir := t.TempDir()
+	mustWrite(t, filepath.Join(rootDir, "index.md"), "---\ntitle: Root\n---\n# Root\n")
+	rootOut := t.TempDir()
+	rr, err := New(Config{
+		Content:   rootDir,
+		Base:      "/wiki/",
+		Brand:     Brand{Name: "t"},
+		MultiSite: true,
+		Bundle:    true,
+		MCPURL:    mcpURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rr.RenderSites(rootOut); err != nil {
+		t.Fatal(err)
+	}
+	root := readAgentManifest(t, filepath.Join(rootOut, "wiki", "pages.json"))
+	if root.Interfaces == nil || root.Interfaces.Bundle != "/wiki/okf-bundle.zip" || root.Interfaces.MCP != mcpURL {
+		t.Errorf("root wiki interfaces = %+v", root.Interfaces)
+	}
+	rootLLMS, err := os.ReadFile(filepath.Join(rootOut, "wiki", "llms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rootLLMS), "- [okf-bundle.zip](okf-bundle.zip):") || !strings.Contains(string(rootLLMS), "- MCP endpoint: `"+mcpURL+"`") {
+		t.Errorf("root wiki llms.txt missing bundle or MCP:\n%s", rootLLMS)
+	}
+}
+
+func TestValidateMCPURL(t *testing.T) {
+	valid := map[string]string{
+		"":                               "",
+		"   ":                            "",
+		"https://mcp.example.com/mcp":    "https://mcp.example.com/mcp",
+		"http://127.0.0.1:8080/wiki/mcp": "http://127.0.0.1:8080/wiki/mcp",
+		"/wiki/_/mcp":                    "/wiki/_/mcp",
+		"/mcp":                           "/mcp",
+		"  /docs/api/mcp  ":              "/docs/api/mcp",
+	}
+	for in, want := range valid {
+		got, err := ValidateMCPURL(in)
+		if err != nil {
+			t.Errorf("ValidateMCPURL(%q) unexpected error: %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ValidateMCPURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	invalid := []string{
+		"//evil.example/mcp",
+		"/wiki/../mcp",
+		"/wiki/%2e%2e/mcp",
+		"/wiki/./mcp",
+		"/wiki/mcp?x=1",
+		"/wiki/mcp?",
+		"/wiki/mcp#frag",
+		"/wiki/mcp#",
+		"ftp://mcp.example.com/mcp",
+		"javascript:alert(1)",
+		"https://user:pass@mcp.example.com/mcp",
+		"https:///mcp",
+		"https://mcp.example.com/mcp#frag",
+		"https://mcp.example.com/mcp#",
+		"https://mcp.example.com/mcp?a=`x`",
+		"https://mcp.example.com/a b",
+		"/wiki/\n/mcp",
+		"/wiki/>/mcp",
+		`/wiki/"/mcp`,
+		`/wiki/'/mcp`,
+		`/wiki/\/mcp`,
+		"wiki/mcp",
+	}
+	for _, in := range invalid {
+		if got, err := ValidateMCPURL(in); err == nil {
+			t.Errorf("ValidateMCPURL(%q) = %q, want error", in, got)
+		}
+	}
+
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "index.md"), "# Home\n")
+	if _, err := New(Config{Content: dir, Brand: Brand{Name: "t"}, Offline: true, MCPURL: "/wiki/_/mcp"}); err == nil {
+		t.Error("New accepted --mcp-url in offline mode")
 	}
 }

@@ -93,6 +93,8 @@ flags (render):
   --title STR        document title suffix (default "Wiki")
   --sections LIST    section order as id:Title pairs, comma-separated
   --nav-links LIST   header links as Label=URL pairs, comma-separated
+  --mcp-url URL      advertise an MCP endpoint URL in HTML, llms.txt,
+                     pages.json, and HTTP Link headers (optional)
 
 flags (search):
   --out DIR          render output root (default: .scratch/wiki)
@@ -144,7 +146,7 @@ environment: OKF_WIKI_CONTENT, OKF_WIKI_OUT, OKF_WIKI_BASE,
   OKF_WIKI_SECTIONS, OKF_WIKI_NAV_LINKS,
   OKF_WIKI_ADDR, OKF_WIKI_OPEN, OKF_WIKI_WATCH, OKF_WIKI_WATCH_INTERVAL,
   OKF_WIKI_MULTI_SITE, OKF_WIKI_BUNDLE, OKF_WIKI_MCP, OKF_WIKI_MCP_PREFIX,
-  OKF_WIKI_PUBLIC_URL, OKF_WIKI_TRUST_FORWARDED
+  OKF_WIKI_MCP_URL, OKF_WIKI_PUBLIC_URL, OKF_WIKI_TRUST_FORWARDED
 `)
 }
 
@@ -357,6 +359,7 @@ func bindCommon(fs *flag.FlagSet) *wiki.Config {
 	fs.BoolVar(&c.InlineGraph, "graph-inline", envBool("OKF_WIKI_GRAPH_INLINE", false), "embed the graph catalogue in the graph page")
 	fs.BoolVar(&c.Offline, "offline", envBool("OKF_WIKI_OFFLINE", false), "write a portable folder for opening from file://")
 	fs.BoolVar(&c.Bundle, "bundle", envBool("OKF_WIKI_BUNDLE", false), "offer the source bundle as okf-bundle.zip")
+	fs.StringVar(&c.MCPURL, "mcp-url", env("OKF_WIKI_MCP_URL", ""), "advertise an MCP endpoint URL in discovery metadata")
 	return c
 }
 

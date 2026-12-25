@@ -221,6 +221,14 @@ func New(cfg Config) (*Renderer, error) {
 	if cfg.Offline && cfg.Repo != "" {
 		return nil, fmt.Errorf("offline mode cannot serve a repository mount; drop --repo")
 	}
+	if cfg.Offline && strings.TrimSpace(cfg.MCPURL) != "" {
+		return nil, fmt.Errorf("offline mode has no server; drop --mcp-url")
+	}
+	mcpURL, err := ValidateMCPURL(cfg.MCPURL)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MCPURL = mcpURL
 	if cfg.Offline {
 		cfg.InlineGraph = true
 	}
@@ -267,6 +275,13 @@ func (r *Renderer) Version() string { return okfVersionLabel }
 func (r *Renderer) GeneratedAt() string { return r.generatedAt }
 
 func (r *Renderer) AssetVersion() string { return r.assetVersion }
+
+func (r *Renderer) activeMCPURL() string {
+	if r.cfg.Offline {
+		return ""
+	}
+	return r.cfg.MCPURL
+}
 
 func (r *Renderer) Theme() *Theme { return r.theme }
 
