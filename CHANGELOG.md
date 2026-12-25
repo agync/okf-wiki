@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.0](https://github.com/agync/okf-wiki/compare/v1.7.0...v1.8.0) (2026-12-25)
+
+
+### Features
+
+* **agent:** add interfaces to pages.json, guidance to llms.txt, and --mcp-url ([4dc3c47](https://github.com/agync/okf-wiki/commit/4dc3c47e5712386f592b6f9037510b7a281eee7e))
+* **mcp:** give result links a known host or none ([e762d98](https://github.com/agync/okf-wiki/commit/e762d98e0c7af640f0c91c5c5983bc84a9c5a70d))
+* **render:** emit agent discovery links in HTML head and HTTP Link headers ([de5b270](https://github.com/agync/okf-wiki/commit/de5b270c2fac7beb1fe157f9755066b5949b125d))
+
 ## [1.7.0](https://github.com/agync/okf-wiki/compare/v1.6.0...v1.7.0) (2026-12-15)
 
 
