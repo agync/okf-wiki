@@ -86,6 +86,16 @@ type shellData struct {
 	// Empty on a group index or the tree's graph view, which have no bundle of
 	// their own.
 	BundleHref string
+	// MarkdownHref is the page's Markdown source beside the rendered HTML,
+	// empty on synthetic pages.
+	MarkdownHref string
+	// LLMSHref and ManifestHref locate this wiki's (or the tree root's)
+	// discovery files.
+	LLMSHref     string
+	ManifestHref string
+	// MCPHref is the configured MCP endpoint URL, empty when none is set or
+	// the render is offline.
+	MCPHref string
 	// GraphPage marks the graph view itself, so a theme can widen the column
 	// and mark the header control as current.
 	GraphPage bool
@@ -486,6 +496,10 @@ func (r *Renderer) RenderPage(p Page) (string, error) {
 		GraphBase:      graphBase,
 		GraphHref:      r.graphHref(),
 		BundleHref:     bundleHref,
+		MarkdownHref:   markdown,
+		LLMSHref:       base + "llms.txt",
+		ManifestHref:   base + "pages.json",
+		MCPHref:        r.activeMCPURL(),
 		GraphPage:      r.graphPage,
 		Offline:        r.cfg.Offline,
 		HasMermaid:     strings.Contains(p.Body, `<pre class="mermaid">`),

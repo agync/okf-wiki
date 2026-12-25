@@ -376,6 +376,122 @@ func TestBindCommonMCPURL(t *testing.T) {
 	}
 }
 
+func TestServeMCPURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		base      string
+		prefix    string
+		publicURL string
+		want      string
+		wantErr   bool
+	}{
+		{name: "default prefix", base: "/wiki/", prefix: "_", want: "/wiki/_/mcp"},
+		{name: "empty prefix", base: "/wiki/", prefix: "", want: "/wiki/mcp"},
+		{name: "custom prefix", base: "/docs/", prefix: "api", want: "/docs/api/mcp"},
+		{name: "non-ASCII base", base: "/döcs/", prefix: "_", want: "/d%C3%B6cs/_/mcp"},
+		{name: "public url with default prefix", base: "/wiki/", prefix: "_", publicURL: "https://docs.example.com/handbook", want: "https://docs.example.com/handbook/_/mcp"},
+		{name: "public url with trailing slash and empty prefix", base: "/wiki/", prefix: "", publicURL: "https://docs.example.com/handbook/", want: "https://docs.example.com/handbook/mcp"},
+		{name: "invalid public url", base: "/wiki/", prefix: "_", publicURL: "docs.example.com/handbook", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := serveMCPURL(tc.base, tc.prefix, tc.publicURL)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("serveMCPURL(%q, %q, %q) = %q, want error", tc.base, tc.prefix, tc.publicURL, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("serveMCPURL = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveServeMCP(t *testing.T) {
+	tests := []struct {
+		name      string
+		cfg       wiki.Config
+		mcp       bool
+		prefix    string
+		publicURL string
+		want      string
+		wantErr   bool
+	}{
+		{
+			name:      "mcp uses public url",
+			cfg:       wiki.Config{Base: "/wiki/"},
+			mcp:       true,
+			prefix:    "_",
+			publicURL: "https://docs.example.com/handbook",
+			want:      "https://docs.example.com/handbook/_/mcp",
+		},
+		{
+			name:      "explicit mcp url overrides public url",
+			cfg:       wiki.Config{Base: "/wiki/", MCPURL: "https://proxy.example.com/mcp"},
+			mcp:       true,
+			prefix:    "_",
+			publicURL: "https://docs.example.com/handbook",
+			want:      "https://proxy.example.com/mcp",
+		},
+		{
+			name:   "whitespace mcp url normalizes before auto-fill",
+			cfg:    wiki.Config{Base: "/wiki/", MCPURL: "   "},
+			mcp:    true,
+			prefix: "_",
+			want:   "/wiki/_/mcp",
+		},
+		{
+			name:   "non-ASCII base encodes auto-filled mcp url",
+			cfg:    wiki.Config{Base: "/döcs/"},
+			mcp:    true,
+			prefix: "_",
+			want:   "/d%C3%B6cs/_/mcp",
+		},
+		{
+			name:    "offline rejects mcp",
+			cfg:     wiki.Config{Base: "/wiki/", Offline: true},
+			mcp:     true,
+			prefix:  "_",
+			wantErr: true,
+		},
+		{
+			name:    "offline rejects mcp url",
+			cfg:     wiki.Config{Base: "/wiki/", Offline: true, MCPURL: "/wiki/_/mcp"},
+			prefix:  "_",
+			wantErr: true,
+		},
+		{
+			name:    "invalid mcp url fails",
+			cfg:     wiki.Config{Base: "/wiki/", MCPURL: "//evil.example/mcp"},
+			prefix:  "_",
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			err := resolveServeMCP(&cfg, tc.mcp, tc.prefix, tc.publicURL)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("resolveServeMCP() error = nil, want error (MCPURL=%q)", cfg.MCPURL)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.MCPURL != tc.want {
+				t.Errorf("cfg.MCPURL = %q, want %q", cfg.MCPURL, tc.want)
+			}
+		})
+	}
+}
+
 // TestReportTitleWarnings covers the render's warning output: the first pages
 // are named in a stable order, the rest are counted, and the count reads as a
 // plural or a singular.
