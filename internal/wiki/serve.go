@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -53,6 +54,7 @@ type ServeOptions struct {
 	Open      bool         // open the default browser on startup
 	MCP       http.Handler // read-only MCP endpoint mounted under the base (optional)
 	MCPPrefix string       // segment before mcp; empty mounts at <base>/mcp
+	MCPURL    string       // explicit MCP endpoint URL advertised in Link headers (optional)
 }
 
 // MCPPath is the URL path the MCP endpoint is served at: the base, the optional
@@ -96,9 +98,13 @@ func NormalizeMCPPrefix(prefix string) (string, error) {
 // be exercised without binding a port.
 func handler(opts ServeOptions) http.Handler {
 	base := Config{Base: opts.Base}.base()
+	mcpLink := strings.TrimSpace(opts.MCPURL)
+	if mcpLink == "" && opts.MCP != nil {
+		mcpLink = (&url.URL{Path: MCPPath(opts.Base, opts.MCPPrefix)}).EscapedPath()
+	}
 
 	mux := http.NewServeMux()
-	site := noCache(gzipResponses(etag(opts.OutDir)(indexDirect(http.FileServer(http.Dir(opts.OutDir)), opts.OutDir))))
+	site := noCache(agentLinks(opts.OutDir, base, mcpLink)(gzipResponses(etag(opts.OutDir)(indexDirect(http.FileServer(http.Dir(opts.OutDir)), opts.OutDir)))))
 	mux.Handle(base, site)
 	if opts.MCP != nil {
 		// An exact pattern beats the base subtree, and {$} accepts the
@@ -144,6 +150,13 @@ func Serve(opts ServeOptions) error {
 			return err
 		}
 		opts.MCPPrefix = prefix
+	}
+	if opts.MCPURL != "" {
+		mcpURL, err := ValidateMCPURL(opts.MCPURL)
+		if err != nil {
+			return err
+		}
+		opts.MCPURL = mcpURL
 	}
 	mux := handler(opts)
 
@@ -218,6 +231,155 @@ func init() {
 	// ELK layout ships .mjs chunk files.
 	_ = mime.AddExtensionType(".mjs", "text/javascript")
 	_ = mime.AddExtensionType(".js", "text/javascript")
+}
+
+// agentLinks sets RFC 8288 Link headers on served HTML pages so clients can
+// discover the sibling Markdown source, governing llms.txt and pages.json, and
+// any active MCP endpoint without downloading the body.
+func agentLinks(outDir, base, mcpURL string) func(http.Handler) http.Handler {
+	cleanOut := filepath.Clean(outDir)
+	siteDir := filepath.Clean(Config{Base: base}.sitePath(cleanOut))
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				next.ServeHTTP(w, r)
+				return
+			}
+			clean := path.Clean(r.URL.Path)
+			if hasDotDotSegment(clean) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			file := filepath.Join(cleanOut, filepath.FromSlash(clean))
+			st, err := os.Stat(file)
+			if err != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if st.IsDir() {
+				// Leave directory redirects without Link headers.
+				if !strings.HasSuffix(r.URL.Path, "/") {
+					next.ServeHTTP(w, r)
+					return
+				}
+				file = filepath.Join(file, "index.html")
+				st, err = os.Stat(file)
+				if err != nil || st.IsDir() {
+					next.ServeHTTP(w, r)
+					return
+				}
+			} else if strings.HasSuffix(r.URL.Path, "/") {
+				// http.FileServer redirects trailing-slash file paths to the file itself.
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !strings.HasSuffix(file, ".html") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			// Skip pages outside the rendered site root, such as the top-level
+			// redirect generated when base is not "/".
+			relSite, err := filepath.Rel(siteDir, file)
+			if err != nil || relSite == ".." || strings.HasPrefix(relSite, ".."+string(filepath.Separator)) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			var links []string
+			pageDir := filepath.Dir(file)
+			mdName := strings.TrimSuffix(filepath.Base(file), ".html") + ".md"
+			if isRegularInside(pageDir, mdName) {
+				if relOut, err := filepath.Rel(cleanOut, filepath.Join(pageDir, mdName)); err == nil {
+					href := (&url.URL{Path: "/" + filepath.ToSlash(relOut)}).EscapedPath()
+					links = append(links, fmt.Sprintf("<%s>; rel=\"alternate\"; type=\"text/markdown\"", href))
+				}
+			}
+			for dir := pageDir; ; {
+				hasLLMS := isRegularInside(dir, "llms.txt")
+				hasPages := isRegularInside(dir, "pages.json")
+				if (hasLLMS && hasPages) || (dir == siteDir && (hasLLMS || hasPages)) {
+					if relOut, err := filepath.Rel(cleanOut, dir); err == nil {
+						dirPrefix := "/"
+						if relOut != "." {
+							dirPrefix = "/" + filepath.ToSlash(relOut) + "/"
+						}
+						if hasLLMS {
+							href := (&url.URL{Path: dirPrefix + "llms.txt"}).EscapedPath()
+							links = append(links, fmt.Sprintf("<%s>; rel=\"describedby\"; type=\"text/plain\"; title=\"LLM index\"", href))
+						}
+						if hasPages {
+							href := (&url.URL{Path: dirPrefix + "pages.json"}).EscapedPath()
+							links = append(links, fmt.Sprintf("<%s>; rel=\"describedby\"; type=\"application/json\"; title=\"Page manifest\"", href))
+						}
+					}
+					break
+				}
+				if dir == siteDir {
+					break
+				}
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
+			if mcpURL != "" {
+				links = append(links, fmt.Sprintf("<%s>; rel=\"mcp\"", mcpURL))
+			}
+			if len(links) > 0 {
+				next.ServeHTTP(&linkHeaderWriter{ResponseWriter: w, link: strings.Join(links, ", ")}, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// linkHeaderWriter defers setting Link until the status is known so redirects
+// and error responses never advertise agent discovery metadata.
+type linkHeaderWriter struct {
+	http.ResponseWriter
+	link    string
+	decided bool
+}
+
+func (w *linkHeaderWriter) WriteHeader(code int) {
+	if !w.decided {
+		w.decided = true
+		if (code >= 200 && code < 300) || code == http.StatusNotModified {
+			w.Header().Set("Link", w.link)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *linkHeaderWriter) Write(p []byte) (int, error) {
+	if !w.decided {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *linkHeaderWriter) Flush() {
+	if !w.decided {
+		w.WriteHeader(http.StatusOK)
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *linkHeaderWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // indexDirect serves a request for a page's index.html in place, instead of

@@ -4938,3 +4938,201 @@ func TestSingleBundleHeaderUnchanged(t *testing.T) {
 		t.Errorf("single bundle trail =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestHeadAgentDiscoveryLinks(t *testing.T) {
+	headOf := func(t *testing.T, path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, _, ok := strings.Cut(string(raw), "</head>")
+		if !ok {
+			t.Fatalf("%s has no </head>", path)
+		}
+		return head
+	}
+
+	t.Run("single bundle default and synthetic pages", func(t *testing.T) {
+		dir := t.TempDir()
+		mustMkdir(t, filepath.Join(dir, "guide"))
+		mustWrite(t, filepath.Join(dir, "index.md"), "---\ntitle: Home\ntags: [intro]\n---\n# Home\n")
+		mustWrite(t, filepath.Join(dir, "guide", "setup.md"), "---\ntype: Guide\ntitle: Setup\ntags: [intro]\n---\n# Setup\n")
+		out := t.TempDir()
+		r, err := New(Config{Content: dir, Base: "/wiki/", Brand: Brand{Name: "t"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RenderAll(out); err != nil {
+			t.Fatal(err)
+		}
+
+		setupHead := headOf(t, filepath.Join(out, "wiki", "guide", "setup.html"))
+		for _, want := range []string{
+			`<link rel="alternate" type="text/markdown" href="/wiki/guide/setup.md">`,
+			`<link rel="describedby" type="text/plain" href="/wiki/llms.txt" title="LLM index">`,
+			`<link rel="describedby" type="application/json" href="/wiki/pages.json" title="Page manifest">`,
+		} {
+			if !strings.Contains(setupHead, want) {
+				t.Errorf("setup head missing %s:\n%s", want, setupHead)
+			}
+		}
+		if strings.Contains(setupHead, `rel="mcp"`) {
+			t.Errorf("setup head unexpectedly advertises MCP:\n%s", setupHead)
+		}
+
+		for _, synthetic := range []string{
+			filepath.Join(out, "wiki", "graph.html"),
+			filepath.Join(out, "wiki", "tags", "intro.html"),
+		} {
+			h := headOf(t, synthetic)
+			if strings.Contains(h, `rel="alternate"`) {
+				t.Errorf("%s unexpectedly has alternate markdown link:\n%s", synthetic, h)
+			}
+			for _, want := range []string{
+				`<link rel="describedby" type="text/plain" href="/wiki/llms.txt" title="LLM index">`,
+				`<link rel="describedby" type="application/json" href="/wiki/pages.json" title="Page manifest">`,
+			} {
+				if !strings.Contains(h, want) {
+					t.Errorf("%s head missing %s:\n%s", synthetic, want, h)
+				}
+			}
+		}
+	})
+
+	t.Run("single bundle with mcp url", func(t *testing.T) {
+		dir := t.TempDir()
+		mustWrite(t, filepath.Join(dir, "index.md"), "---\ntitle: Home\n---\n# Home\n")
+		out := t.TempDir()
+		r, err := New(Config{Content: dir, Base: "/wiki/", Brand: Brand{Name: "t"}, MCPURL: "https://mcp.example.com/mcp?a=1&b=2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RenderAll(out); err != nil {
+			t.Fatal(err)
+		}
+		h := headOf(t, filepath.Join(out, "wiki", "index.html"))
+		if !strings.Contains(h, `<link rel="mcp" href="https://mcp.example.com/mcp?a=1&amp;b=2">`) {
+			t.Errorf("head missing escaped mcp link:\n%s", h)
+		}
+	})
+
+	t.Run("multi-site wiki, group index, and tree graph", func(t *testing.T) {
+		dir := t.TempDir()
+		mustMkdir(t, filepath.Join(dir, "clients", "alpha"))
+		mustWrite(t, filepath.Join(dir, "clients", "alpha", "index.md"), "---\ntitle: Alpha\n---\n# Alpha\n")
+		out := t.TempDir()
+		r, err := New(Config{
+			Content:   dir,
+			Base:      "/family/",
+			Brand:     Brand{Name: "t"},
+			MultiSite: true,
+			MCPURL:    "/family/_/mcp",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RenderSites(out); err != nil {
+			t.Fatal(err)
+		}
+
+		alphaHead := headOf(t, filepath.Join(out, "family", "clients", "alpha", "index.html"))
+		for _, want := range []string{
+			`<link rel="alternate" type="text/markdown" href="/family/clients/alpha/index.md">`,
+			`<link rel="describedby" type="text/plain" href="/family/clients/alpha/llms.txt" title="LLM index">`,
+			`<link rel="describedby" type="application/json" href="/family/clients/alpha/pages.json" title="Page manifest">`,
+			`<link rel="mcp" href="/family/_/mcp">`,
+		} {
+			if !strings.Contains(alphaHead, want) {
+				t.Errorf("alpha head missing %s:\n%s", want, alphaHead)
+			}
+		}
+
+		for _, synthetic := range []string{
+			filepath.Join(out, "family", "index.html"),
+			filepath.Join(out, "family", "clients", "index.html"),
+			filepath.Join(out, "family", "graph.html"),
+		} {
+			h := headOf(t, synthetic)
+			if strings.Contains(h, `rel="alternate"`) {
+				t.Errorf("%s unexpectedly has alternate link:\n%s", synthetic, h)
+			}
+			for _, want := range []string{
+				`<link rel="describedby" type="text/plain" href="/family/llms.txt" title="LLM index">`,
+				`<link rel="describedby" type="application/json" href="/family/pages.json" title="Page manifest">`,
+				`<link rel="mcp" href="/family/_/mcp">`,
+			} {
+				if !strings.Contains(h, want) {
+					t.Errorf("%s head missing %s:\n%s", synthetic, want, h)
+				}
+			}
+		}
+	})
+
+	t.Run("offline single and multi-site", func(t *testing.T) {
+		dir := t.TempDir()
+		mustMkdir(t, filepath.Join(dir, "guide"))
+		mustWrite(t, filepath.Join(dir, "index.md"), "---\ntitle: Home\n---\n# Home\n")
+		mustWrite(t, filepath.Join(dir, "guide", "setup.md"), "---\ntype: Guide\ntitle: Setup\n---\n# Setup\n")
+		out := t.TempDir()
+		r, err := New(Config{Content: dir, Base: "/wiki/", Brand: Brand{Name: "t"}, Offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RenderAll(out); err != nil {
+			t.Fatal(err)
+		}
+		h := headOf(t, filepath.Join(out, "wiki", "guide", "setup.html"))
+		for _, want := range []string{
+			`<base href="../">`,
+			`<link rel="alternate" type="text/markdown" href="./guide/setup.md">`,
+			`<link rel="describedby" type="text/plain" href="./llms.txt" title="LLM index">`,
+			`<link rel="describedby" type="application/json" href="./pages.json" title="Page manifest">`,
+		} {
+			if !strings.Contains(h, want) {
+				t.Errorf("offline single head missing %s:\n%s", want, h)
+			}
+		}
+		if strings.Contains(h, `rel="mcp"`) {
+			t.Errorf("offline single head has mcp link:\n%s", h)
+		}
+
+		treeDir := t.TempDir()
+		mustMkdir(t, filepath.Join(treeDir, "alpha"))
+		mustWrite(t, filepath.Join(treeDir, "alpha", "index.md"), "---\ntitle: Alpha\n---\n# Alpha\n")
+		treeOut := t.TempDir()
+		tr, err := New(Config{Content: treeDir, Base: "/family/", Brand: Brand{Name: "t"}, MultiSite: true, Offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tr.RenderSites(treeOut); err != nil {
+			t.Fatal(err)
+		}
+		ah := headOf(t, filepath.Join(treeOut, "family", "alpha", "index.html"))
+		for _, want := range []string{
+			`<base href="../">`,
+			`<link rel="alternate" type="text/markdown" href="alpha/index.md">`,
+			`<link rel="describedby" type="text/plain" href="alpha/llms.txt" title="LLM index">`,
+			`<link rel="describedby" type="application/json" href="alpha/pages.json" title="Page manifest">`,
+		} {
+			if !strings.Contains(ah, want) {
+				t.Errorf("offline tree wiki head missing %s:\n%s", want, ah)
+			}
+		}
+		if strings.Contains(ah, `rel="mcp"`) {
+			t.Errorf("offline tree wiki head has mcp link:\n%s", ah)
+		}
+		gh := headOf(t, filepath.Join(treeOut, "family", "index.html"))
+		for _, want := range []string{
+			`<link rel="describedby" type="text/plain" href="./llms.txt" title="LLM index">`,
+			`<link rel="describedby" type="application/json" href="./pages.json" title="Page manifest">`,
+		} {
+			if !strings.Contains(gh, want) {
+				t.Errorf("offline tree root head missing %s:\n%s", want, gh)
+			}
+		}
+		if strings.Contains(gh, `rel="mcp"`) {
+			t.Errorf("offline tree root head has mcp link:\n%s", gh)
+		}
+	})
+}

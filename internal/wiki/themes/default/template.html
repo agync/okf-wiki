@@ -6,7 +6,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{.Title}} · {{.BrandTitle}}</title>
 <meta name="description" content="{{.Description}}">
-{{.Slot "head"}}
+{{if .MarkdownHref}}<link rel="alternate" type="text/markdown" href="{{.MarkdownHref}}">
+{{end}}{{if .LLMSHref}}<link rel="describedby" type="text/plain" href="{{.LLMSHref}}" title="LLM index">
+{{end}}{{if .ManifestHref}}<link rel="describedby" type="application/json" href="{{.ManifestHref}}" title="Page manifest">
+{{end}}{{if .MCPHref}}<link rel="mcp" href="{{.MCPHref}}">
+{{end}}{{.Slot "head"}}
 <link rel="icon" type="image/svg+xml" href="{{.Base}}favicon.svg">
 <!-- The wordmark's mark is an <img> in the header, so the browser would only
      discover it after the stylesheets and the body parse, and it would paint a

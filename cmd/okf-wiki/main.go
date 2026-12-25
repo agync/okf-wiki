@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -177,6 +178,9 @@ func runServe(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	if err := resolveServeMCP(cfg, *mcp, prefix, *publicURL); err != nil {
+		fatal(err)
+	}
 	if err := doRender(cfg); err != nil {
 		fatal(err)
 	}
@@ -208,6 +212,7 @@ func runServe(args []string) {
 		Addr:      *addr,
 		Open:      *open,
 		MCPPrefix: prefix,
+		MCPURL:    cfg.MCPURL,
 	}
 	if *mcp {
 		s, err := newLocalMCPServer(cfg.Out, cfg.Base, *publicURL, *trustForwarded)
@@ -219,6 +224,44 @@ func runServe(args []string) {
 	if err := wiki.Serve(opts); err != nil {
 		fatal(err)
 	}
+}
+
+func resolveServeMCP(cfg *wiki.Config, mcp bool, prefix, publicURL string) error {
+	if mcp && cfg.Offline {
+		return fmt.Errorf("offline mode has no server; drop --mcp")
+	}
+	if cfg.Offline && strings.TrimSpace(cfg.MCPURL) != "" {
+		return fmt.Errorf("offline mode has no server; drop --mcp-url")
+	}
+	mcpURL, err := wiki.ValidateMCPURL(cfg.MCPURL)
+	if err != nil {
+		return err
+	}
+	cfg.MCPURL = mcpURL
+	if mcp && cfg.MCPURL == "" {
+		resolved, err := serveMCPURL(cfg.Base, prefix, publicURL)
+		if err != nil {
+			return err
+		}
+		cfg.MCPURL = resolved
+	}
+	return nil
+}
+
+func serveMCPURL(base, prefix, publicURL string) (string, error) {
+	if strings.TrimSpace(publicURL) != "" {
+		u, err := wiki.ParseBaseURL(publicURL)
+		if err != nil {
+			return "", fmt.Errorf("--public-url: %w", err)
+		}
+		if prefix != "" {
+			u.Path += prefix + "/mcp"
+		} else {
+			u.Path += "mcp"
+		}
+		return u.String(), nil
+	}
+	return (&url.URL{Path: wiki.MCPPath(base, prefix)}).EscapedPath(), nil
 }
 
 // reRender renders the configured bundle again into its output directory. It is

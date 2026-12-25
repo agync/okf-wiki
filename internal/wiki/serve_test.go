@@ -823,3 +823,147 @@ func gunzip(t *testing.T, b []byte) []byte {
 	}
 	return out
 }
+
+func TestServeAgentLinkHeaders(t *testing.T) {
+	dir := t.TempDir()
+	mustMkdir(t, filepath.Join(dir, "wiki", "guide"))
+	mustMkdir(t, filepath.Join(dir, "wiki", "über"))
+	mustWrite(t, filepath.Join(dir, "index.html"), "REDIRECT")
+	mustWrite(t, filepath.Join(dir, "wiki", "index.html"), "HOME")
+	mustWrite(t, filepath.Join(dir, "wiki", "index.md"), "# Home\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "llms.txt"), "# Wiki\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "pages.json"), "{}\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "graph.html"), "GRAPH")
+	mustWrite(t, filepath.Join(dir, "wiki", "wiki.css"), "body{}")
+	mustWrite(t, filepath.Join(dir, "wiki", "guide", "llms.txt"), "# Stray\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "guide", "page.html"), "PAGE")
+	mustWrite(t, filepath.Join(dir, "wiki", "guide", "page.md"), "# Page\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "guide", "v1..v2.html"), "DOTS")
+	mustWrite(t, filepath.Join(dir, "wiki", "guide", "v1..v2.md"), "# Dots\n")
+	mustWrite(t, filepath.Join(dir, "wiki", "über", "index.html"), "UBER")
+	mustWrite(t, filepath.Join(dir, "wiki", "über", "index.md"), "# Uber\n")
+
+	mcp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	request := func(h http.Handler, method, reqPath string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, reqPath, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	const wikiDescribedBy = `</wiki/llms.txt>; rel="describedby"; type="text/plain"; title="LLM index", </wiki/pages.json>; rel="describedby"; type="application/json"; title="Page manifest"`
+	const wikiHomeLinks = `</wiki/index.md>; rel="alternate"; type="text/markdown", ` + wikiDescribedBy
+
+	h := handler(ServeOptions{OutDir: dir, Base: "/wiki/"})
+	for _, tc := range []struct {
+		method string
+		path   string
+		code   int
+		want   string
+	}{
+		{"GET", "/wiki/", http.StatusOK, wikiHomeLinks},
+		{"HEAD", "/wiki/index.html", http.StatusOK, wikiHomeLinks},
+		{"GET", "/wiki/guide/page.html", http.StatusOK, `</wiki/guide/page.md>; rel="alternate"; type="text/markdown", ` + wikiDescribedBy},
+		{"GET", "/wiki/guide/v1..v2.html", http.StatusOK, `</wiki/guide/v1..v2.md>; rel="alternate"; type="text/markdown", ` + wikiDescribedBy},
+		{"GET", "/wiki/graph.html", http.StatusOK, wikiDescribedBy},
+		{"GET", "/wiki/über/index.html", http.StatusOK, `</wiki/%C3%BCber/index.md>; rel="alternate"; type="text/markdown", ` + wikiDescribedBy},
+		{"GET", "/wiki/wiki.css", http.StatusOK, ""},
+		{"GET", "/wiki/llms.txt", http.StatusOK, ""},
+		{"GET", "/wiki/index.md", http.StatusOK, ""},
+		{"GET", "/wiki/missing.html", http.StatusNotFound, ""},
+		{"GET", "/wiki/guide", http.StatusMovedPermanently, ""},
+		{"GET", "/wiki/guide/page.html/", http.StatusMovedPermanently, ""},
+		{"POST", "/wiki/", http.StatusOK, ""},
+		{"GET", "/index.html", http.StatusOK, ""},
+	} {
+		w := request(h, tc.method, tc.path)
+		if w.Code != tc.code {
+			t.Errorf("%s %s code = %d, want %d", tc.method, tc.path, w.Code, tc.code)
+		}
+		if got := w.Header().Get("Link"); got != tc.want {
+			t.Errorf("%s %s Link = %q, want %q", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// Base "/" serves directly from outDir without a redirect boundary.
+	rootDir := t.TempDir()
+	mustWrite(t, filepath.Join(rootDir, "index.html"), "ROOT")
+	mustWrite(t, filepath.Join(rootDir, "index.md"), "# Root\n")
+	mustWrite(t, filepath.Join(rootDir, "llms.txt"), "# Root\n")
+	mustWrite(t, filepath.Join(rootDir, "pages.json"), "{}\n")
+	rh := handler(ServeOptions{OutDir: rootDir, Base: "/"})
+	wantRoot := `</index.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"; title="LLM index", </pages.json>; rel="describedby"; type="application/json"; title="Page manifest"`
+	if rw := request(rh, "GET", "/"); rw.Code != http.StatusOK || rw.Header().Get("Link") != wantRoot {
+		t.Errorf("base / = %d Link %q, want 200 %q", rw.Code, rw.Header().Get("Link"), wantRoot)
+	}
+
+	// Multi-site pages resolve to their own wiki's discovery pair; group indexes
+	// resolve to the tree root pair.
+	treeDir := t.TempDir()
+	mustMkdir(t, filepath.Join(treeDir, "family", "clients"))
+	mustMkdir(t, filepath.Join(treeDir, "family", "alpha", "sub"))
+	mustWrite(t, filepath.Join(treeDir, "family", "llms.txt"), "# Tree\n")
+	mustWrite(t, filepath.Join(treeDir, "family", "pages.json"), "{}\n")
+	mustWrite(t, filepath.Join(treeDir, "family", "clients", "index.html"), "GROUP")
+	mustWrite(t, filepath.Join(treeDir, "family", "alpha", "llms.txt"), "# Alpha\n")
+	mustWrite(t, filepath.Join(treeDir, "family", "alpha", "pages.json"), "{}\n")
+	mustWrite(t, filepath.Join(treeDir, "family", "alpha", "sub", "page.html"), "ALPHA")
+	mustWrite(t, filepath.Join(treeDir, "family", "alpha", "sub", "page.md"), "# Alpha\n")
+	th := handler(ServeOptions{OutDir: treeDir, Base: "/family/"})
+	wantAlpha := `</family/alpha/sub/page.md>; rel="alternate"; type="text/markdown", </family/alpha/llms.txt>; rel="describedby"; type="text/plain"; title="LLM index", </family/alpha/pages.json>; rel="describedby"; type="application/json"; title="Page manifest"`
+	if aw := request(th, "GET", "/family/alpha/sub/page.html"); aw.Code != http.StatusOK || aw.Header().Get("Link") != wantAlpha {
+		t.Errorf("multi-site wiki = %d Link %q, want 200 %q", aw.Code, aw.Header().Get("Link"), wantAlpha)
+	}
+	wantGroup := `</family/llms.txt>; rel="describedby"; type="text/plain"; title="LLM index", </family/pages.json>; rel="describedby"; type="application/json"; title="Page manifest"`
+	if gw := request(th, "GET", "/family/clients/"); gw.Code != http.StatusOK || gw.Header().Get("Link") != wantGroup {
+		t.Errorf("multi-site group = %d Link %q, want 200 %q", gw.Code, gw.Header().Get("Link"), wantGroup)
+	}
+
+	// Non-ASCII base percent-encodes the derived MCP Link target.
+	nonASCII := t.TempDir()
+	mustMkdir(t, filepath.Join(nonASCII, "döcs"))
+	mustWrite(t, filepath.Join(nonASCII, "döcs", "index.html"), "DOCS")
+	mustWrite(t, filepath.Join(nonASCII, "döcs", "llms.txt"), "# Docs\n")
+	mustWrite(t, filepath.Join(nonASCII, "döcs", "pages.json"), "{}\n")
+	nh := handler(ServeOptions{OutDir: nonASCII, Base: "/döcs/", MCP: mcp, MCPPrefix: "_"})
+	wantNonASCII := `</d%C3%B6cs/llms.txt>; rel="describedby"; type="text/plain"; title="LLM index", </d%C3%B6cs/pages.json>; rel="describedby"; type="application/json"; title="Page manifest", </d%C3%B6cs/_/mcp>; rel="mcp"`
+	if nw := request(nh, "GET", "/döcs/"); nw.Code != http.StatusOK || nw.Header().Get("Link") != wantNonASCII {
+		t.Errorf("non-ASCII base = %d Link %q, want 200 %q", nw.Code, nw.Header().Get("Link"), wantNonASCII)
+	}
+
+	// MCP link follows active handler prefix and yields to explicit MCPURL.
+	for _, tc := range []struct {
+		name string
+		opts ServeOptions
+		want string
+	}{
+		{"default prefix", ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp, MCPPrefix: "_"}, wikiHomeLinks + `, </wiki/_/mcp>; rel="mcp"`},
+		{"empty prefix", ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp}, wikiHomeLinks + `, </wiki/mcp>; rel="mcp"`},
+		{"custom prefix", ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp, MCPPrefix: "api"}, wikiHomeLinks + `, </wiki/api/mcp>; rel="mcp"`},
+		{"whitespace mcp url falls back", ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp, MCPPrefix: "_", MCPURL: "   "}, wikiHomeLinks + `, </wiki/_/mcp>; rel="mcp"`},
+		{"explicit override", ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp, MCPPrefix: "_", MCPURL: "https://mcp.example.com/mcp"}, wikiHomeLinks + `, <https://mcp.example.com/mcp>; rel="mcp"`},
+		{"url without mounted handler", ServeOptions{OutDir: dir, Base: "/wiki/", MCPURL: "https://mcp.example.com/mcp"}, wikiHomeLinks + `, <https://mcp.example.com/mcp>; rel="mcp"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(handler(tc.opts), "GET", "/wiki/")
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET /wiki/ code = %d, want 200", w.Code)
+			}
+			if got := w.Header().Get("Link"); got != tc.want {
+				t.Errorf("Link = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// GET on the MCP endpoint returns 405 without Link headers.
+	mw := request(handler(ServeOptions{OutDir: dir, Base: "/wiki/", MCP: mcp, MCPPrefix: "_"}), "GET", "/wiki/_/mcp")
+	if mw.Code != http.StatusMethodNotAllowed || mw.Header().Get("Link") != "" {
+		t.Errorf("GET /wiki/_/mcp = %d Link %q, want 405 empty", mw.Code, mw.Header().Get("Link"))
+	}
+}
