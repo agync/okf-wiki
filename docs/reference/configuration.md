@@ -34,6 +34,7 @@ Resolution order is flag, then environment variable, then default.
 | `--watch-interval` | `OKF_WIKI_WATCH_INTERVAL` | `1s` | How often `--watch` polls for changes (serve only) |
 | `--mcp` | `OKF_WIKI_MCP` | `false` | Serve the read-only MCP endpoint under the base (serve only) |
 | `--mcp-prefix` | `OKF_WIKI_MCP_PREFIX` | `_` | Segment before `mcp`; empty mounts at `<base>/mcp` (serve only) |
+| `--mcp-url` | `OKF_WIKI_MCP_URL` | empty | MCP endpoint URL advertised in HTML `<head>`, `llms.txt`, `pages.json` and HTTP `Link` headers (render and serve) |
 | `--public-url` | `OKF_WIKI_PUBLIC_URL` | empty | Absolute URL the base is published at, for MCP result links (serve and mcp) |
 | `--trust-forwarded` | `OKF_WIKI_TRUST_FORWARDED` | `false` | Build MCP result links from a proxy's forwarded headers when `--public-url` is unset (serve only) |
 
@@ -112,6 +113,16 @@ the same URL, so an empty prefix can shadow a section named `mcp`, and `api` can
 shadow `api/mcp`. The
 endpoint has no authentication and no TLS, like the wiki beside it; it follows
 `--addr` and is loopback by default. See [MCP server](../usage/mcp.md).
+
+`--mcp-url` advertises an MCP endpoint in rendered HTML (`<link rel="mcp">`),
+`llms.txt`, `pages.json` (`interfaces.mcp`) and HTTP `Link` headers from
+`serve`. It accepts an absolute `http` or `https` URL (no credentials or
+fragment) or a clean root-relative path such as `/wiki/_/mcp` (no query,
+fragment or dot segments), and is rejected with `--offline` (as is
+`serve --offline --mcp`). Static renders emit no MCP discovery metadata unless
+`--mcp-url` is set. Under `serve --mcp`, when `--mcp-url` is unset, it is filled
+automatically from `--public-url` plus the MCP suffix or from the mounted
+endpoint path; an explicit `--mcp-url` always wins.
 
 `--public-url` is the absolute address a person opens the base at, such as
 `https://docs.example.com/wiki/`. MCP results then carry full links instead of

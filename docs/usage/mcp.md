@@ -65,7 +65,12 @@ re-render appears without restarting the server, including a re-render from
 after 30 seconds rather than failing the call.
 
 The endpoint has no authentication and no TLS, like the wiki beside it. It binds
-loopback by default, and the startup banner names the URL. Publishing it means
+loopback by default, and the startup banner names the URL. Rendered HTML
+(`<link rel="mcp">`), `llms.txt`, `pages.json` (`interfaces.mcp`) and HTTP
+`Link` headers advertise the active endpoint automatically, using
+`--public-url` when set or the mounted path otherwise; an explicit `--mcp-url`
+overrides that value. For a static render paired with a separate MCP proxy,
+pass `--mcp-url` to `okf-wiki render`. Publishing it means
 choosing `--addr` and putting the wiki behind a proxy at the edge. In the
 container, `OKF_WIKI_MCP=true` is the same as the flag.
 

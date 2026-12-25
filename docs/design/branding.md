@@ -93,6 +93,7 @@ which takes focus when the drawer opens.
 | `{{.HasGalleries}}` | true when this page carries a gallery, so the template loads `gallery.js` only there |
 | `{{.GraphBase}}` `{{.GraphHref}}` | where the graph catalogue is fetched and where the graph page lives |
 | `{{.BundleHref}}` | the wiki's own `okf-bundle.zip`, empty without `--bundle`, and on a group index and the graph view of a group-rooted tree |
+| `{{.MarkdownHref}}` `{{.LLMSHref}}` `{{.ManifestHref}}` `{{.MCPHref}}` | agent discovery link targets: the sibling `.md` source (empty on synthetic pages), `llms.txt`, `pages.json`, and the configured or active MCP endpoint (empty when unset or offline) |
 | `{{.AssetVersion}}` | the resolved theme's content hash |
 | `{{.BrandName}}` `{{.BrandTail}}` `{{.BrandSub}}` `{{.BrandTitle}}` | the configured brand |
 | `{{.VersionTag}}` | a freeform version label beside the wordmark, empty when unset |
