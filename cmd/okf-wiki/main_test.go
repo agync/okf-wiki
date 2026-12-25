@@ -348,6 +348,34 @@ func TestBindCommonBundle(t *testing.T) {
 	}
 }
 
+func TestBindCommonMCPURL(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  string
+		want string
+	}{
+		{name: "unset is empty", want: ""},
+		{name: "flag sets URL", args: []string{"--mcp-url", "https://mcp.example.com/mcp"}, want: "https://mcp.example.com/mcp"},
+		{name: "environment sets URL", env: "/wiki/_/mcp", want: "/wiki/_/mcp"},
+		{name: "flag beats environment", args: []string{"--mcp-url", "https://mcp.example.com/mcp"}, env: "/wiki/_/mcp", want: "https://mcp.example.com/mcp"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OKF_WIKI_MCP_URL", tc.env)
+			fs := flag.NewFlagSet("render", flag.ContinueOnError)
+			fs.SetOutput(nil)
+			cfg := bindCommon(fs)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MCPURL != tc.want {
+				t.Errorf("MCPURL = %q, want %q", cfg.MCPURL, tc.want)
+			}
+		})
+	}
+}
+
 // TestReportTitleWarnings covers the render's warning output: the first pages
 // are named in a stable order, the rest are counted, and the count reads as a
 // plural or a singular.

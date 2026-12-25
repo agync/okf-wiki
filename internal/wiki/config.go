@@ -3,6 +3,7 @@ package wiki
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -98,6 +99,60 @@ type Config struct {
 	// content in the output, so a deployment opts in rather than paying for it
 	// unasked.
 	Bundle bool
+	// MCPURL advertises an MCP endpoint in rendered HTML, llms.txt, pages.json
+	// and HTTP Link headers. Empty omits MCP discovery metadata.
+	MCPURL string
+}
+
+// ValidateMCPURL normalizes an optional MCP endpoint reference for HTML href
+// attributes, JSON manifests and RFC 8288 Link headers. It accepts an empty
+// string, a clean root-relative path or an absolute http/https URL without
+// credentials or a fragment.
+func ValidateMCPURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r >= 0x7f || strings.ContainsRune("<>'\"\\`", r) {
+			return "", fmt.Errorf("MCP URL %q contains an invalid character", raw)
+		}
+	}
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") {
+			return "", fmt.Errorf("MCP URL %q must not be protocol-relative", raw)
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("parse MCP URL %q: %w", raw, err)
+		}
+		if u.ForceQuery || strings.ContainsRune(raw, '?') || strings.ContainsRune(raw, '#') {
+			return "", fmt.Errorf("MCP URL path %q must not contain a query or fragment", raw)
+		}
+		for _, seg := range strings.Split(u.Path, "/") {
+			if seg == "." || seg == ".." {
+				return "", fmt.Errorf("MCP URL path %q must not contain %q segments", raw, seg)
+			}
+		}
+		return u.EscapedPath(), nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("parse MCP URL %q: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("MCP URL %q must be http, https or a root-relative path", raw)
+	}
+	if u.Host == "" {
+		return "", fmt.Errorf("MCP URL %q has no host", raw)
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("MCP URL %q must not contain credentials", raw)
+	}
+	if strings.ContainsRune(raw, '#') {
+		return "", fmt.Errorf("MCP URL %q must not contain a fragment", raw)
+	}
+	return u.String(), nil
 }
 
 // base returns the URL prefix, normalised to a leading and a trailing slash so
