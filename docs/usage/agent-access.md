@@ -16,8 +16,8 @@ serve them over MCP.
 
 | File | What it gives an agent |
 | :--- | :--- |
-| `llms.txt` | A short, sectioned index of pages with links to their Markdown. |
-| `pages.json` | Bundle metadata, page titles, IDs, URLs, tags, trust, sources, contract, hashes and heading anchors. |
+| `llms.txt` | A short, sectioned index of pages with links to their Markdown, published interfaces, and brief agent guidance. |
+| `pages.json` | Bundle metadata, `interfaces` links, page titles, IDs, URLs, tags, trust, sources, contract, hashes and heading anchors. |
 | Markdown sources | The page text beside the rendered HTML. |
 | `search-index.json` and `search-content.json` | The browser search catalogue. |
 | `graph.json` | Pages, tags, links, path-field edges and page-order edges. |
@@ -26,7 +26,10 @@ serve them over MCP.
 
 `llms.txt` and `pages.json` are written at every wiki's base. A tree also
 writes an aggregate `pages.json` and a router `llms.txt` at its base. Inline or
-offline renders keep the same files.
+offline renders keep the same files. Rendered HTML pages also advertise their
+Markdown source (`rel="alternate"`), the governing `llms.txt` and `pages.json`
+(`rel="describedby"`), and any active or configured MCP endpoint (`rel="mcp"`)
+in `<head>`, and `okf-wiki serve` sends matching HTTP `Link` response headers.
 
 ## Choose a page
 

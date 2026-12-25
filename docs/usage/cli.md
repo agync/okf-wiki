@@ -143,7 +143,10 @@ the render `serve` just produced, and reloads before each tool call, so it
 follows `--watch`. Like the wiki, it has no authentication and binds loopback by
 default. `OKF_WIKI_MCP=true` is the container equivalent. Result links are
 paths unless `--public-url` names the published address, or `--trust-forwarded`
-lets a proxy's forwarded headers name it. See [MCP server](mcp.md).
+lets a proxy's forwarded headers name it. Rendered HTML, `llms.txt`,
+`pages.json` and HTTP `Link` headers automatically advertise the mounted MCP
+endpoint unless `--mcp-url` overrides it; static `render` runs can pass
+`--mcp-url` to advertise a separate MCP server. See [MCP server](mcp.md).
 
 ## Multi-site trees
 

@@ -165,6 +165,12 @@ has no drawer, so it keeps the header control there and hides its own
 `.graph-btn` instead. A template that keeps neither drops the download, while
 the file stays at that URL.
 
+Agent discovery links in `<head>` use `{{.MarkdownHref}}` (the sibling `.md`
+source, empty on synthetic pages), `{{.LLMSHref}}` (`llms.txt`),
+`{{.ManifestHref}}` (`pages.json`) and `{{.MCPHref}}` (the configured or
+active MCP endpoint, empty when unset or offline). The default template emits
+them as `rel="alternate"`, `rel="describedby"` and `rel="mcp"` links.
+
 `search.js` adds two nodes inside `#searchResults`: a `p.search-status` with
 `role="status"` and `aria-live="polite"`, clipped out of the layout by the
 stylesheet, carrying the result count and in a tree the wikis it came from, and

@@ -20,18 +20,50 @@ wiki of a tree. A tree also writes an aggregate `pages.json` at its base, and an
 `llms.txt` that routes to each wiki's own file. A root wiki writes its pair at
 the tree base, where it covers everything under it.
 
+## HTML and HTTP discovery
+
+Every rendered page carries standard `<link>` elements in its `<head>` so an
+agent handed a single page URL can switch to its Markdown source or locate the
+wiki's discovery files without scraping navigation:
+
+```html
+<link rel="alternate" type="text/markdown" href="/wiki/usage/cli.md">
+<link rel="describedby" type="text/plain" href="/wiki/llms.txt" title="LLM index">
+<link rel="describedby" type="application/json" href="/wiki/pages.json" title="Page manifest">
+<link rel="mcp" href="/wiki/_/mcp">
+```
+
+- `rel="alternate"` (`type="text/markdown"`) appears only on content pages,
+  never on synthetic pages such as `graph.html`, tag listings or group indexes.
+- `rel="describedby"` points at the owning wiki's `llms.txt` and `pages.json`.
+  Group indexes and the tree's `graph.html` point at the tree root's pair.
+- `rel="mcp"` is emitted only when `--mcp-url` is set or `okf-wiki serve --mcp`
+  is active, and never in offline renders.
+
+`okf-wiki serve` sends matching RFC 8288 `Link` headers on `GET` and `HEAD`
+responses for rendered HTML pages inside `--base`, letting a client discover
+the Markdown source, nearest governing `llms.txt` and `pages.json`, and any
+active MCP endpoint before reading the body. Non-HTML assets, redirects, 404s
+and the root redirect outside `--base` receive no `Link` header. Non-ASCII
+paths are percent-encoded.
+
 ## llms.txt
 
 `llms.txt` is a Markdown discovery document. It starts with the wiki title and
-description from the bundle-root metadata, links to `pages.json`, and then
-groups one line per page by section:
+description from the bundle-root metadata, brief operational guidance, the
+published agent interfaces, and then groups one line per page by section:
 
 ```markdown
 # Wiki
 
 > Docs for the example service.
 
-Machine-readable page list: [pages.json](pages.json).
+Fetch the Markdown (.md) links below instead of HTML pages. Use [pages.json](pages.json) to filter pages, resolve heading anchors (`url#anchor`), and check `contentHash` before re-reading.
+
+- [pages.json](pages.json): Page manifest with IDs, tags, status, trust, sources, headings, and content hashes.
+- [graph.json](graph.json): Structural graph of links, tags, frontmatter path edges, and page order.
+- [changes.json](changes.json): Pages added, changed, or removed in the latest render.
+- [health.json](health.json): Broken links, orphans, tag-only pages, cycles, stale pages, and hubs.
 
 ## Usage
 
@@ -39,8 +71,16 @@ Machine-readable page list: [pages.json](pages.json).
 - [Configuration](/wiki/usage/configuration.md): Every flag and its default.
 ```
 
-Each link points at the page's Markdown source, not its HTML. The description
-comes from the page's frontmatter and is omitted when empty.
+When `--bundle` is enabled, a wiki's `llms.txt` also lists `okf-bundle.zip`.
+When MCP is active under `serve --mcp` or configured with `--mcp-url`, the
+preamble leads with the endpoint and its core read-only tools (`context_for`,
+`search_wiki`, `read_section`, `read_page`, `neighbors`, `path`,
+`suggest_pages`, `changes` and `health`), and adds an `MCP endpoint` bullet.
+Static renders omit MCP unless `--mcp-url` is set. Offline renders always omit
+MCP and reject `--mcp-url`.
+
+Each page link points at the page's Markdown source, not its HTML. The
+description comes from the page's frontmatter and is omitted when empty.
 
 In a tree, each wiki gets this file at its own base, listing only that wiki's
 pages. The tree base holds a router instead of every page, so an agent reads the
@@ -51,7 +91,12 @@ page list of the one wiki it needs:
 
 > Wikis published here.
 
-Each line links to one wiki's llms.txt, which lists that wiki's pages. The tree's full page table is [pages.json](pages.json).
+Start with one wiki's `llms.txt` below rather than the aggregate manifest unless filtering across every wiki. Fetch each page's `.md` link instead of HTML, and use `pages.json` for IDs, tags, trust, sources, heading anchors (`url#anchor`), and `contentHash` caching.
+
+- [pages.json](pages.json): Aggregate page manifest across every wiki (namespaced IDs).
+- [graph.json](graph.json): Aggregate structural graph across every wiki, including cross-wiki links.
+- [changes.json](changes.json): Aggregate pages added, changed, or removed in the latest render.
+- [health.json](health.json): Aggregate structural health, including broken cross-wiki links.
 
 ## Wikis
 
@@ -60,8 +105,9 @@ Each line links to one wiki's llms.txt, which lists that wiki's pages. The tree'
 ```
 
 The router names each wiki's page count so a client can see the size of a wiki
-before fetching it. The tree-base `pages.json` stays the whole table, for a
-client that wants to filter across every wiki.
+before fetching it, and omits `okf-bundle.zip` because archives live per wiki.
+The tree-base `pages.json` stays the whole table, for a client that wants to
+filter across every wiki.
 
 ## pages.json
 
@@ -77,6 +123,16 @@ table with plain page IDs, and the aggregate at the tree base holds all of them:
   "description": "Documentation for the example service.",
   "license": "MIT",
   "generatedAt": "2026-10-23",
+  "interfaces": {
+    "llms": "/wiki/llms.txt",
+    "graph": "/wiki/graph.json",
+    "searchIndex": "/wiki/search-index.json",
+    "searchContent": "/wiki/search-content.json",
+    "changes": "/wiki/changes.json",
+    "health": "/wiki/health.json",
+    "bundle": "/wiki/okf-bundle.zip",
+    "mcp": "/wiki/_/mcp"
+  },
   "pages": [
     {
       "id": "page:usage/cli",
@@ -130,9 +186,13 @@ table with plain page IDs, and the aggregate at the tree base holds all of them:
 | `headings` | Heading anchors and titles, in document order. |
 
 The manifest top level also carries the bundle-root metadata when declared:
-`okfVersion`, `title`, `description` and `license`. For a tree aggregate, the
-title and description come from the tree's own metadata and the per-wiki entries
-keep their own page fields.
+`okfVersion`, `title`, `description` and `license`, plus an optional
+`interfaces` object locating the sibling discovery files and endpoints:
+`llms`, `graph`, `searchIndex`, `searchContent`, `changes`, `health`,
+`bundle` (only on wikis rendered with `--bundle`, never on a tree aggregate),
+and `mcp` (only when `--mcp-url` is set or `serve --mcp` is active, never
+offline). For a tree aggregate, the title and description come from the tree's
+own metadata and the per-wiki entries keep their own page fields.
 
 The `headings` list uses the same anchors as the rendered page, so an agent can
 cite `url#anchor` or fetch the Markdown and find the section by its heading.
