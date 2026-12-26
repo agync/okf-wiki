@@ -97,6 +97,10 @@ func TestMCPAccessLogReceipts(t *testing.T) {
 	if !strings.Contains(string(rawLog), `"tool":"rules_for"`) || !strings.Contains(string(rawLog), `"tool":"context_for"`) {
 		t.Errorf("access log missing expected entries: %s", string(rawLog))
 	}
+	badTrust := s.handle([]byte(`{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"context_for","arguments":{"query":"install","minTrust":"human"}}}`)).Result.(map[string]any)
+	if badTrust["isError"] != true {
+		t.Errorf("expected invalid minTrust to error, got %+v", badTrust)
+	}
 }
 
 // TestMCPToolSearch covers the search result payload: the text is the same JSON

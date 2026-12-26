@@ -239,21 +239,18 @@ func sourceMeta(s *Source) []string {
 func findFootnoteRefsInBody(body []byte) []string {
 	var out []string
 	lines := strings.Split(string(body), "\n")
-	fence := ""
+	var fenceChar byte
+	fenceLen := 0
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if fence != "" {
-			if strings.HasPrefix(trimmed, fence) {
-				fence = ""
+		if fenceLen > 0 {
+			if len(trimmed) >= fenceLen && isFenceClose(trimmed, fenceChar, fenceLen) {
+				fenceLen = 0
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, "```") {
-			fence = "```"
-			continue
-		}
-		if strings.HasPrefix(trimmed, "~~~") {
-			fence = "~~~"
+		if ch, n := fenceOpen(trimmed); n >= 3 {
+			fenceChar, fenceLen = ch, n
 			continue
 		}
 		if strings.HasPrefix(trimmed, "[^") && strings.Contains(trimmed, "]:") {
@@ -264,17 +261,60 @@ func findFootnoteRefsInBody(body []byte) []string {
 	return out
 }
 
+func fenceOpen(s string) (byte, int) {
+	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
+		return 0, 0
+	}
+	ch := s[0]
+	n := 0
+	for n < len(s) && s[n] == ch {
+		n++
+	}
+	return ch, n
+}
+
+func isFenceClose(s string, ch byte, minLen int) bool {
+	n := 0
+	for n < len(s) && s[n] == ch {
+		n++
+	}
+	return n >= minLen && strings.TrimSpace(s[n:]) == ""
+}
+
 func stripInlineCode(s string) string {
 	var b strings.Builder
-	inCode := false
-	for i := 0; i < len(s); i++ {
-		if s[i] == '`' {
-			inCode = !inCode
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			b.WriteByte(s[i])
+			i++
 			continue
 		}
-		if !inCode {
-			b.WriteByte(s[i])
+		run := 0
+		for i+run < len(s) && s[i+run] == '`' {
+			run++
 		}
+		end := -1
+		for j := i + run; j < len(s); {
+			if s[j] != '`' {
+				j++
+				continue
+			}
+			closeRun := 0
+			for j+closeRun < len(s) && s[j+closeRun] == '`' {
+				closeRun++
+			}
+			if closeRun == run {
+				end = j + closeRun
+				break
+			}
+			j += closeRun
+		}
+		if end < 0 {
+			b.WriteString(s[i : i+run])
+			i += run
+			continue
+		}
+		i = end
 	}
 	return b.String()
 }

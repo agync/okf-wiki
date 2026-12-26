@@ -225,15 +225,9 @@ func pageNodeID(slug string) string { return "page:" + slug }
 // render's page order, which keeps the file byte-stable for an unchanged
 // bundle.
 func (r *Renderer) BuildGraph() GraphIndex {
-	g := GraphIndex{Version: graphVersion, Nodes: []GraphNode{}, Edges: []GraphEdge{}}
-	byID := make(map[string]int)
-	pageSet := map[string]bool{}
-	now, err := time.Parse("2006-01-02", r.generatedAt)
-	if err != nil {
-		now = time.Now().UTC()
-	}
-	driftedSet := map[string]bool{}
+	var driftedSet map[string]bool
 	if r.cfg.Repo != "" {
+		driftedSet = map[string]bool{}
 		if drift := newDriftResolver(r.cfg.Content, r.cfg.Repo); drift != nil {
 			for _, s := range r.sections {
 				for _, p := range s.Pages {
@@ -245,6 +239,28 @@ func (r *Renderer) BuildGraph() GraphIndex {
 				}
 			}
 		}
+	}
+	return r.buildGraphWithDrifted(driftedSet)
+}
+
+func driftedSlugsFromReport(rep CheckReport) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range rep.Findings {
+		if f.Rule == "okf/drift/code-changed" || f.Rule == "okf/drift/source-missing" {
+			slug := strings.TrimPrefix(f.Page, "page:")
+			out[slug] = true
+		}
+	}
+	return out
+}
+
+func (r *Renderer) buildGraphWithDrifted(driftedSet map[string]bool) GraphIndex {
+	g := GraphIndex{Version: graphVersion, Nodes: []GraphNode{}, Edges: []GraphEdge{}}
+	byID := make(map[string]int)
+	pageSet := map[string]bool{}
+	now, err := time.Parse("2006-01-02", r.generatedAt)
+	if err != nil {
+		now = time.Now().UTC()
 	}
 
 	for _, s := range r.sections {

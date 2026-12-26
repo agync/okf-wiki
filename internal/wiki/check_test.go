@@ -253,3 +253,32 @@ x-watches:
 		t.Errorf("health.json missing findings/drifted: findings=%d drifted=%+v", len(health.Findings), health.Drifted)
 	}
 }
+
+func TestCheckReviewRegressions(t *testing.T) {
+	// Multi-backtick span wrapping a footnote-like literal must not trigger unmatched footnote.
+	if got := findFootnoteRefsInBody([]byte("Example: `` `[^fake]` ``\n````\n[^in-fence]\n```\n[^still-in-fence]\n````\nReal [^real]\n")); len(got) != 1 || got[0] != "real" {
+		t.Errorf("findFootnoteRefsInBody = %v, want [real]", got)
+	}
+	// Multiple ** segments must complete instantaneously without exponential backtracking.
+	if matchDoublestar("**/**/**/**/**/**/**/missing.go", "a/b/c/d/e/f/g/h/i/j/k/l.go") {
+		t.Error("expected mismatch")
+	}
+	// Same-page broken anchor and target with no headings must both be flagged.
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "index.md"), "---\nokf_version: \"0.3\"\ntitle: Home\n---\n# Home\n\n[Self](#nope)\n[Empty](empty.md#missing)\n")
+	mustWrite(t, filepath.Join(dir, "empty.md"), "---\ntype: Guide\ntitle: Empty\n---\nPlain text only.\n")
+	r, err := New(Config{Content: dir, Base: "/wiki/", Brand: Brand{Name: "t"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := r.Check(CheckOptions{Profile: ProfileDefault})
+	anchors := map[string]bool{}
+	for _, f := range rep.Findings {
+		if f.Rule == "okf/links/broken-anchor" {
+			anchors[f.Target] = true
+		}
+	}
+	if !anchors["page:index#nope"] || !anchors["page:empty#missing"] {
+		t.Errorf("expected both broken anchors, got %+v", rep.Findings)
+	}
+}

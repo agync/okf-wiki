@@ -294,11 +294,11 @@ func (r *Renderer) writeSiteHealth() error {
 			b.From = strings.TrimPrefix(b.From, prefix)
 			extra = append(extra, b)
 		}
-		if err := writeAgentHealth(s.dir, s.pages, s.graph, r.generatedAt, s.report, extra...); err != nil {
-			return err
-		}
 		h := buildGraphHealth(s.graph, s.pages, r.generatedAt, extra...)
 		mergeCheckIntoHealth(&h, s.report)
+		if err := writeGraphHealth(s.dir, h); err != nil {
+			return err
+		}
 		shell := *r
 		shell.cfg.Base = siteBase(r.cfg.base(), s.rel)
 		shell.treeBase = r.cfg.base()
@@ -390,6 +390,9 @@ func (r *Renderer) renderSite(root string, n *siteNode, trail []treeCrumb) (int,
 		index := labelSearchIndex(sub.BuildSearchIndex(), title, n.rel)
 		mergeSearchIndex(&r.aggregated, &index)
 		graph := sub.BuildGraph()
+		if sub.pendingHealth != nil {
+			graph = sub.pendingHealth.graph
+		}
 		mergeGraph(&r.aggregatedGraph, &graph, title, n.rel)
 		r.crossEdges = append(r.crossEdges, sub.crossEdges...)
 		// A per-wiki health report names its own pages, so only the link source

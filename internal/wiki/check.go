@@ -91,7 +91,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 		findings = append(findings, f)
 	}
 
-	// Surface parser-recorded frontmatter and title warnings.
 	for _, w := range r.FrontmatterWarnings() {
 		add(CheckFinding{
 			Rule:     "okf/frontmatter/invalid",
@@ -131,7 +130,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 		pageID := pageNodeID(p.Slug)
 		file := p.Slug + ".md"
 
-		// Lifecycle status vocabulary.
 		if status := strings.TrimSpace(p.Status); status != "" {
 			switch status {
 			case "draft", "stable", "deprecated":
@@ -146,7 +144,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 			}
 		}
 
-		// Lifecycle stale_after validity and expiration.
 		switch staleStatus(p.StaleAfter, now) {
 		case staleMalformed:
 			add(CheckFinding{
@@ -166,7 +163,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 			})
 		}
 
-		// Trust actor convention and stale verification events.
 		for _, v := range p.Verified {
 			if !strings.Contains(v.By, ":") && !strings.Contains(v.By, "/") {
 				add(CheckFinding{
@@ -179,17 +175,18 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 				})
 			}
 		}
-		if len(p.Verified) > 0 && p.TrustTier == trustUnverified && strings.TrimSpace(p.GeneratedAt) != "" {
-			add(CheckFinding{
-				Rule:     "okf/trust/verified-stale",
-				Severity: CheckWarning,
-				Page:     pageID,
-				File:     file,
-				Message:  "verified events predate generated.at, so trust tier is unverified",
-			})
+		if len(p.Verified) > 0 && p.TrustTier == trustUnverified {
+			if _, ok := parseOKFTime(p.GeneratedAt); ok {
+				add(CheckFinding{
+					Rule:     "okf/trust/verified-stale",
+					Severity: CheckWarning,
+					Page:     pageID,
+					File:     file,
+					Message:  "verified events predate generated.at, so trust tier is unverified",
+				})
+			}
 		}
 
-		// Attested Computation completeness.
 		if strings.EqualFold(strings.TrimSpace(p.Type), "Attested Computation") && !p.Contract.Attestable() {
 			add(CheckFinding{
 				Rule:     "okf/computation/not-attestable",
@@ -200,7 +197,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 			})
 		}
 
-		// Provenance checks.
 		for _, dupID := range p.sourceDuplicateIDs {
 			add(CheckFinding{
 				Rule:     "okf/sources/id-duplicate",
@@ -231,7 +227,6 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 			})
 		}
 
-		// Link and heading anchor checks.
 		for _, l := range p.links {
 			if l.BrokenCross != "" {
 				add(CheckFinding{
@@ -259,25 +254,39 @@ func (r *Renderer) Check(opts CheckOptions) CheckReport {
 				})
 				continue
 			}
-			if l.TargetAnchor != "" && len(target.headingIDs) > 0 && !target.headingIDs[l.TargetAnchor] {
+			if l.TargetAnchor != "" {
+				anchor := decodePathTarget(l.TargetAnchor)
+				if !target.headingIDs[anchor] {
+					add(CheckFinding{
+						Rule:     "okf/links/broken-anchor",
+						Severity: CheckWarning,
+						Page:     pageID,
+						File:     file,
+						Target:   pageNodeID(l.To) + "#" + anchor,
+						Message:  fmt.Sprintf("heading anchor #%s not found on %s.md", anchor, l.To),
+					})
+				}
+			}
+		}
+		for _, rawAnchor := range p.selfAnchors {
+			anchor := decodePathTarget(rawAnchor)
+			if anchor != "" && !p.headingIDs[anchor] {
 				add(CheckFinding{
 					Rule:     "okf/links/broken-anchor",
 					Severity: CheckWarning,
 					Page:     pageID,
 					File:     file,
-					Target:   pageNodeID(l.To) + "#" + l.TargetAnchor,
-					Message:  fmt.Sprintf("heading anchor #%s not found on %s.md", l.TargetAnchor, l.To),
+					Target:   pageID + "#" + anchor,
+					Message:  fmt.Sprintf("heading anchor #%s not found on %s.md", anchor, p.Slug),
 				})
 			}
 		}
 
-		// Code-drift checks when repoRoot is configured.
 		for _, f := range drift.checkPage(p) {
 			add(f)
 		}
 	}
 
-	// Subject-aware near-duplicate detection.
 	for _, f := range checkNearDuplicates(contentPages, dupThreshold) {
 		add(f)
 	}

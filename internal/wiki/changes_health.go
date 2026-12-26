@@ -324,6 +324,10 @@ func writeAgentChanges(dir string, previous, current []AgentPage, generatedAt st
 func writeAgentHealth(dir string, current []AgentPage, graph GraphIndex, generatedAt string, report CheckReport, extraBroken ...HealthLink) error {
 	h := buildGraphHealth(graph, current, generatedAt, extraBroken...)
 	mergeCheckIntoHealth(&h, report)
+	return writeGraphHealth(dir, h)
+}
+
+func writeGraphHealth(dir string, h GraphHealth) error {
 	healthJSON, err := json.Marshal(h)
 	if err != nil {
 		return err

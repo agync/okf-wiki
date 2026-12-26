@@ -3,8 +3,10 @@ package wiki
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,7 +122,10 @@ func loadRenderedSnapshot(dir string) (DiffSnapshot, error) {
 	if err != nil {
 		return DiffSnapshot{}, err
 	}
-	health, _ := LoadGraphHealth(dir)
+	health, err := LoadGraphHealth(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return DiffSnapshot{}, err
+	}
 	return DiffSnapshot{
 		Ref:      dir,
 		Manifest: AgentManifest{Version: agentVersion, Pages: pages},
@@ -210,7 +215,10 @@ func DiffGitBase(bundleDir, repoRoot, baseRef string, cfg Config) (WikiDiff, err
 
 	headCfg := cfg
 	headCfg.Content = absBundle
-	headCfg.Repo = absRepo
+	// Keep base and head check scopes symmetric: base was archived without the
+	// working repo context, so running code-drift only on head would report
+	// pre-existing drift as new findings.
+	headCfg.Repo = ""
 	if headCfg.Brand.Name == "" {
 		headCfg.Brand.Name = "okf-wiki"
 	}
@@ -223,7 +231,19 @@ func DiffGitBase(bundleDir, repoRoot, baseRef string, cfg Config) (WikiDiff, err
 }
 
 func extractGitArchive(repoRoot, ref, relPath, dest string) error {
-	args := []string{"-C", repoRoot, "archive", "--format=tar", ref}
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("invalid git ref %q", ref)
+	}
+	revCmd := exec.Command("git", "-C", repoRoot, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	var revErr bytes.Buffer
+	revCmd.Stderr = &revErr
+	oidBytes, err := revCmd.Output()
+	if err != nil {
+		return fmt.Errorf("resolve git ref %q: %s", ref, strings.TrimSpace(revErr.String()))
+	}
+	oid := strings.TrimSpace(string(oidBytes))
+	args := []string{"-C", repoRoot, "archive", "--format=tar", oid}
 	if relPath != "." {
 		args = append(args, "--", relPath)
 	}
@@ -373,7 +393,6 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 	sort.Slice(out.TrustRegressions, func(i, j int) bool { return out.TrustRegressions[i].ID < out.TrustRegressions[j].ID })
 	out.Summary.TrustRegressions = len(out.TrustRegressions)
 
-	// Graph nodes and edges.
 	baseNodes := make(map[string]bool, len(base.Graph.Nodes))
 	for _, n := range base.Graph.Nodes {
 		baseNodes[n.ID] = true
@@ -398,6 +417,9 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 	edgeKey := func(e GraphEdge) string {
 		return e.Kind + "\x00" + e.From + "\x00" + e.To + "\x00" + e.Field
 	}
+	sortEdges := func(edges []GraphEdge) {
+		sort.Slice(edges, func(i, j int) bool { return edgeKey(edges[i]) < edgeKey(edges[j]) })
+	}
 	baseEdges := make(map[string]GraphEdge, len(base.Graph.Edges))
 	for _, e := range base.Graph.Edges {
 		baseEdges[edgeKey(e)] = e
@@ -415,10 +437,11 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 			out.Graph.RemovedEdges = append(out.Graph.RemovedEdges, e)
 		}
 	}
+	sortEdges(out.Graph.AddedEdges)
+	sortEdges(out.Graph.RemovedEdges)
 	out.Summary.AddedGraphEdges = len(out.Graph.AddedEdges)
 	out.Summary.RemovedGraphEdges = len(out.Graph.RemovedEdges)
 
-	// Orphans delta.
 	baseOrphans := make(map[string]HealthPage, len(base.Health.Orphans))
 	for _, o := range base.Health.Orphans {
 		baseOrphans[o.ID] = o
@@ -435,10 +458,14 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 			out.Graph.ResolvedOrphans = append(out.Graph.ResolvedOrphans, o)
 		}
 	}
+	sort.Slice(out.Graph.NewOrphans, func(i, j int) bool { return out.Graph.NewOrphans[i].ID < out.Graph.NewOrphans[j].ID })
+	sort.Slice(out.Graph.ResolvedOrphans, func(i, j int) bool { return out.Graph.ResolvedOrphans[i].ID < out.Graph.ResolvedOrphans[j].ID })
 	out.Summary.NewOrphans = len(out.Graph.NewOrphans)
 
-	// Broken links delta.
 	linkKey := func(l HealthLink) string { return l.From + "\x00" + l.To }
+	sortLinks := func(links []HealthLink) {
+		sort.Slice(links, func(i, j int) bool { return linkKey(links[i]) < linkKey(links[j]) })
+	}
 	baseBroken := make(map[string]HealthLink, len(base.Health.BrokenLinks))
 	for _, l := range base.Health.BrokenLinks {
 		baseBroken[linkKey(l)] = l
@@ -456,11 +483,15 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 			out.Graph.ResolvedBrokenLinks = append(out.Graph.ResolvedBrokenLinks, l)
 		}
 	}
+	sortLinks(out.Graph.NewBrokenLinks)
+	sortLinks(out.Graph.ResolvedBrokenLinks)
 	out.Summary.NewBrokenLinks = len(out.Graph.NewBrokenLinks)
 
-	// Health findings delta.
 	findingKey := func(f CheckFinding) string {
-		return f.Rule + "\x00" + f.Page + "\x00" + f.Target
+		return f.Rule + "\x00" + f.Page + "\x00" + f.Target + "\x00" + f.Message
+	}
+	sortFindings := func(fs []CheckFinding) {
+		sort.Slice(fs, func(i, j int) bool { return findingKey(fs[i]) < findingKey(fs[j]) })
 	}
 	baseFindings := make(map[string]CheckFinding, len(base.Health.Findings))
 	for _, f := range base.Health.Findings {
@@ -482,6 +513,8 @@ func DiffSnapshots(base, head DiffSnapshot) WikiDiff {
 			out.Health.ResolvedFindings = append(out.Health.ResolvedFindings, f)
 		}
 	}
+	sortFindings(out.Health.NewFindings)
+	sortFindings(out.Health.ResolvedFindings)
 	out.Summary.NewHealthFindings = len(out.Health.NewFindings)
 	out.Summary.ResolvedFindings = len(out.Health.ResolvedFindings)
 	return out
@@ -508,13 +541,20 @@ func (d WikiDiff) FormatText() string {
 	return b.String()
 }
 
+func mdEscape(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "`", "'")
+	return s
+}
+
 // FormatMarkdown renders the diff as GitHub-flavored Markdown for PR summaries.
 func (d WikiDiff) FormatMarkdown() string {
 	var b strings.Builder
 	s := d.Summary
 	b.WriteString("### OKF wiki diff\n\n")
 	if d.BaseRef != "" || d.HeadRef != "" {
-		fmt.Fprintf(&b, "Comparing `%s` to `%s`.\n\n", d.BaseRef, d.HeadRef)
+		fmt.Fprintf(&b, "Comparing `%s` to `%s`.\n\n", mdEscape(d.BaseRef), mdEscape(d.HeadRef))
 	}
 	b.WriteString("| Measure | Delta |\n| :--- | ---: |\n")
 	fmt.Fprintf(&b, "| Pages added / changed / removed | +%d / ~%d / -%d |\n", s.PagesAdded, s.PagesChanged, s.PagesRemoved)
@@ -528,25 +568,25 @@ func (d WikiDiff) FormatMarkdown() string {
 	if len(d.TrustRegressions) > 0 {
 		b.WriteString("\n**Trust regressions**\n\n")
 		for _, r := range d.TrustRegressions {
-			fmt.Fprintf(&b, "- `%s` (%s): `%s` -> `%s`\n", r.ID, r.Title, r.Before, r.After)
+			fmt.Fprintf(&b, "- `%s` (%s): `%s` -> `%s`\n", mdEscape(r.ID), mdEscape(r.Title), mdEscape(r.Before), mdEscape(r.After))
 		}
 	}
 	if len(d.Graph.NewBrokenLinks) > 0 {
 		b.WriteString("\n**New broken links**\n\n")
 		for _, l := range d.Graph.NewBrokenLinks {
-			fmt.Fprintf(&b, "- `%s` -> `%s`\n", l.From, l.To)
+			fmt.Fprintf(&b, "- `%s` -> `%s`\n", mdEscape(l.From), mdEscape(l.To))
 		}
 	}
 	if len(d.Graph.NewOrphans) > 0 {
 		b.WriteString("\n**New orphans**\n\n")
 		for _, o := range d.Graph.NewOrphans {
-			fmt.Fprintf(&b, "- `%s` (%s)\n", o.ID, o.Title)
+			fmt.Fprintf(&b, "- `%s` (%s)\n", mdEscape(o.ID), mdEscape(o.Title))
 		}
 	}
 	if len(d.Health.NewFindings) > 0 {
 		b.WriteString("\n**New check findings**\n\n")
 		for _, f := range d.Health.NewFindings {
-			fmt.Fprintf(&b, "- `%s` (`%s`) on `%s`: %s\n", f.Rule, f.Severity, f.Page, f.Message)
+			fmt.Fprintf(&b, "- `%s` (`%s`) on `%s`: %s\n", mdEscape(f.Rule), mdEscape(string(f.Severity)), mdEscape(f.Page), mdEscape(f.Message))
 		}
 	}
 	return b.String()

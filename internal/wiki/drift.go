@@ -166,9 +166,21 @@ func (d *driftResolver) resolveRepoPath(fromSlug, raw string) (string, bool) {
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
-	// If the target exists, confirm a symlink cannot escape repoRoot.
-	if _, err := os.Lstat(candidate); err == nil && !insideRoot(d.repoRoot, candidate) {
-		return "", false
+	// Validate the target or its deepest existing ancestor so a symlinked
+	// parent directory cannot escape repoRoot for a missing file.
+	probe := candidate
+	for {
+		if _, err := os.Lstat(probe); err == nil {
+			if !insideRoot(d.repoRoot, probe) {
+				return "", false
+			}
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
 	}
 	return filepath.ToSlash(rel), true
 }
@@ -202,12 +214,16 @@ func (d *driftResolver) matchGlob(pattern string) []string {
 		sort.Strings(out)
 		return out
 	}
+	allowDot := strings.HasPrefix(pat, ".") || strings.Contains(pat, "/.")
 	_ = filepath.WalkDir(d.repoRoot, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if entry.IsDir() {
-			if strings.HasPrefix(entry.Name(), ".") && p != d.repoRoot {
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if !allowDot && strings.HasPrefix(entry.Name(), ".") && p != d.repoRoot {
 				return filepath.SkipDir
 			}
 			return nil
@@ -229,22 +245,29 @@ func (d *driftResolver) matchGlob(pattern string) []string {
 func matchDoublestar(pattern, target string) bool {
 	patParts := strings.Split(pattern, "/")
 	tgtParts := strings.Split(target, "/")
+	memo := make([]int8, (len(patParts)+1)*(len(tgtParts)+1))
+	stride := len(tgtParts) + 1
 	var match func(pi, ti int) bool
 	match = func(pi, ti int) bool {
+		idx := pi*stride + ti
+		if memo[idx] != 0 {
+			return memo[idx] == 1
+		}
+		ok := false
 		if pi == len(patParts) {
-			return ti == len(tgtParts)
+			ok = ti == len(tgtParts)
+		} else if patParts[pi] == "**" {
+			ok = match(pi+1, ti) || (ti < len(tgtParts) && match(pi, ti+1))
+		} else if ti < len(tgtParts) {
+			m, err := path.Match(patParts[pi], tgtParts[ti])
+			ok = err == nil && m && match(pi+1, ti+1)
 		}
-		if patParts[pi] == "**" {
-			if match(pi+1, ti) {
-				return true
-			}
-			return ti < len(tgtParts) && match(pi, ti+1)
+		if ok {
+			memo[idx] = 1
+		} else {
+			memo[idx] = -1
 		}
-		if ti == len(tgtParts) {
-			return false
-		}
-		ok, err := path.Match(patParts[pi], tgtParts[ti])
-		return err == nil && ok && match(pi+1, ti+1)
+		return ok
 	}
 	return match(0, 0)
 }
