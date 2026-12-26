@@ -37,6 +37,7 @@ Resolution order is flag, then environment variable, then default.
 | `--mcp-url` | `OKF_WIKI_MCP_URL` | empty | MCP endpoint URL advertised in HTML `<head>`, `llms.txt`, `pages.json` and HTTP `Link` headers (render and serve) |
 | `--public-url` | `OKF_WIKI_PUBLIC_URL` | empty | Absolute URL the base is published at, for MCP result links (serve and mcp) |
 | `--trust-forwarded` | `OKF_WIKI_TRUST_FORWARDED` | `false` | Build MCP result links from a proxy's forwarded headers when `--public-url` is unset (serve only) |
+| `--access-log` | `OKF_WIKI_ACCESS_LOG` | empty | Append JSONL retrieval receipts for MCP read and rule calls (serve and mcp) |
 
 `--multi-site` turns the content directory from one bundle into a tree of
 them. A directory holding an `index.md` is a wiki and is rendered at the path

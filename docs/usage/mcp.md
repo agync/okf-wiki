@@ -325,6 +325,22 @@ first. In a federation, a candidate carries its `source` and, for a tree, its
 not answer is named in `errors`. It is read-only and has no model in it;
 [Plan a capture](similar.md) covers the scoring and the measured threshold.
 
+### Deliver rules at the point of use
+
+`rules_for` returns verbatim `Rule`, `Invariant`, `Guidance`, and `Decision`
+pages that apply to a file path, page type, tag, or task:
+
+```json
+{
+  "path": "internal/wiki/graph.go"
+}
+```
+
+From a terminal, `okf-wiki rules --out ./public --path internal/wiki/graph.go`
+returns the same set. Pass `--access-log ./receipts.jsonl` (or
+`OKF_WIKI_ACCESS_LOG`) to record one JSONL receipt per `context_for`,
+`read_page`, `read_section`, and `rules_for` call.
+
 ### Check freshness and health
 
 `changes` reports pages added, changed or removed in the latest render.

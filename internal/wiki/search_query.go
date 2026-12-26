@@ -15,10 +15,11 @@ import (
 
 // SearchOptions narrows an agent search. Empty strings mean no filter.
 type SearchOptions struct {
-	Limit   int
-	Site    string
-	Tag     string
-	Section string
+	Limit    int
+	Site     string
+	Tag      string
+	Section  string
+	MinTrust string
 }
 
 // SearchResult is one ranked chunk. The page fields come from pages.json when
@@ -369,6 +370,11 @@ func matchesFilters(page SearchPage, entry SearchEntry, agent AgentPage, hasAgen
 			}
 		}
 		if !found {
+			return false
+		}
+	}
+	if opts.MinTrust != "" {
+		if !hasAgent || trustRank(agent.Trust) < trustRank(opts.MinTrust) {
 			return false
 		}
 	}

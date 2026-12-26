@@ -30,6 +30,7 @@ type mcpServer struct {
 	// source. Any client can send them, so only an operator who knows a proxy
 	// sets them may turn this on.
 	trustForwarded bool
+	accessLogPath  string
 	mu             sync.Mutex
 }
 
@@ -80,6 +81,7 @@ func runMCP(args []string) {
 	var sources sourceFlagList
 	var tokens tokenFlagMap = make(map[string]string)
 	httpAddr := fs.String("http", "", "serve MCP over HTTP at HOST:PORT instead of stdio")
+	accessLog := fs.String("access-log", env("OKF_WIKI_ACCESS_LOG", ""), "append JSONL retrieval receipts to this file")
 	fs.Var(&sources, "source", "NAME=BASE_URL, repeated")
 	fs.Var(&tokens, "source-token", "NAME=ENV, repeated")
 	fs.Parse(reorderArgs(args, fs))
@@ -91,6 +93,7 @@ func runMCP(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	s.accessLogPath = *accessLog
 	if *httpAddr != "" {
 		host, _, splitErr := net.SplitHostPort(*httpAddr)
 		if splitErr != nil || host == "" || host == "0.0.0.0" || host == "::" ||
@@ -308,7 +311,7 @@ func (s *mcpServer) handleWithBase(line []byte, linkBase string) *rpcResponse {
 			Result: map[string]any{"tools": []any{
 				mcpSearchTool(), mcpReadPageTool(), mcpReadSectionTool(), mcpContextTool(),
 				mcpNeighborsTool(), mcpPathTool(), mcpChangesTool(), mcpHealthTool(),
-				mcpSimilarTool(), mcpListSourcesTool(),
+				mcpSimilarTool(), mcpRulesTool(), mcpListSourcesTool(),
 			}},
 		}
 	case "tools/call":
@@ -372,6 +375,7 @@ func mcpContextTool() map[string]any {
 				"site":      map[string]any{"type": "string", "description": "Wiki title or site key."},
 				"tag":       map[string]any{"type": "string", "description": "Page tag."},
 				"section":   map[string]any{"type": "string", "description": "Section title."},
+				"minTrust":  map[string]any{"type": "string", "enum": []string{"unverified", "machine-confirmed", "human-reviewed"}, "description": "Minimum OKF trust tier."},
 			},
 			"required":             []string{"query"},
 			"additionalProperties": false,
@@ -439,6 +443,25 @@ func mcpPathTool() map[string]any {
 				"kinds":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional edge kinds: link, tag, path, previous, next."},
 			},
 			"required":             []string{"from", "to"},
+			"additionalProperties": false,
+		},
+	}
+}
+
+func mcpRulesTool() map[string]any {
+	return map[string]any{
+		"name":        "rules_for",
+		"description": "Return verbatim rule, invariant, guidance, and decision pages matching a file path, page type, tags, or task keywords.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":         map[string]any{"type": "string", "description": "File or repository path being worked on."},
+				"pageType":     map[string]any{"type": "string", "description": "Page or rule type filter."},
+				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional tag filters."},
+				"task":         map[string]any{"type": "string", "description": "Task summary or keywords."},
+				"sources":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional source names; omit for every source."},
+				"includeDraft": map[string]any{"type": "boolean", "description": "Include draft rules."},
+			},
 			"additionalProperties": false,
 		},
 	}
@@ -526,11 +549,17 @@ func (s *mcpServer) callTool(raw json.RawMessage, linkBase string) map[string]an
 	case "search_wiki":
 		return searchTool(fed, params.Arguments)
 	case "read_page":
-		return readPageTool(fed, params.Arguments)
+		res, rec := readPageToolWithReceipt(fed, params.Arguments)
+		s.logReceipt(rec)
+		return res
 	case "read_section":
-		return readSectionTool(fed, params.Arguments)
+		res, rec := readSectionToolWithReceipt(fed, params.Arguments)
+		s.logReceipt(rec)
+		return res
 	case "context_for":
-		return contextTool(fed, params.Arguments)
+		res, rec := contextToolWithReceipt(fed, params.Arguments)
+		s.logReceipt(rec)
+		return res
 	case "neighbors":
 		return neighborsTool(fed, params.Arguments)
 	case "path":
@@ -541,6 +570,10 @@ func (s *mcpServer) callTool(raw json.RawMessage, linkBase string) map[string]an
 		return healthTool(fed, params.Arguments)
 	case "suggest_pages":
 		return similarTool(fed, params.Arguments)
+	case "rules_for":
+		res, rec := rulesToolWithReceipt(fed, params.Arguments)
+		s.logReceipt(rec)
+		return res
 	case "list_sources":
 		return mcpToolJSON(fed.Info())
 	default:
@@ -610,22 +643,29 @@ type mcpReadPageArgs struct {
 	MaxTokens int    `json:"maxTokens"`
 }
 
-func readPageTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
+func readPageToolWithReceipt(fed *wiki.Federator, raw json.RawMessage) (map[string]any, *accessReceipt) {
 	var args mcpReadPageArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return mcpToolError("invalid read_page arguments")
+		return mcpToolError("invalid read_page arguments"), nil
 	}
 	if args.PageID == "" {
-		return mcpToolError("pageId is required")
+		return mcpToolError("pageId is required"), nil
 	}
 	if args.MaxTokens < 0 || args.MaxTokens > 32000 {
-		return mcpToolError("maxTokens must be between 1 and 32000")
+		return mcpToolError("maxTokens must be between 1 and 32000"), nil
 	}
 	page, err := fed.ReadPage(args.Source, args.PageID, args.MaxTokens)
 	if err != nil {
-		return mcpToolError(err.Error())
+		return mcpToolError(err.Error()), nil
 	}
-	return mcpToolJSON(page)
+	rec := &accessReceipt{
+		Tool:             "read_page",
+		Target:           page.PageID,
+		SectionsReturned: 1,
+		UsedTokens:       page.EstimatedTokens,
+		Truncated:        page.Truncated,
+	}
+	return mcpToolJSON(page), rec
 }
 
 type mcpReadSectionArgs struct {
@@ -635,22 +675,33 @@ type mcpReadSectionArgs struct {
 	MaxTokens int    `json:"maxTokens"`
 }
 
-func readSectionTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
+func readSectionToolWithReceipt(fed *wiki.Federator, raw json.RawMessage) (map[string]any, *accessReceipt) {
 	var args mcpReadSectionArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return mcpToolError("invalid read_section arguments")
+		return mcpToolError("invalid read_section arguments"), nil
 	}
 	if args.PageID == "" {
-		return mcpToolError("pageId is required")
+		return mcpToolError("pageId is required"), nil
 	}
 	if args.MaxTokens < 0 || args.MaxTokens > 32000 {
-		return mcpToolError("maxTokens must be between 1 and 32000")
+		return mcpToolError("maxTokens must be between 1 and 32000"), nil
 	}
 	section, err := fed.ReadSection(args.Source, args.PageID, args.Anchor, args.MaxTokens)
 	if err != nil {
-		return mcpToolError(err.Error())
+		return mcpToolError(err.Error()), nil
 	}
-	return mcpToolJSON(section)
+	target := section.PageID
+	if section.Anchor != "" {
+		target += "#" + section.Anchor
+	}
+	rec := &accessReceipt{
+		Tool:             "read_section",
+		Target:           target,
+		SectionsReturned: 1,
+		UsedTokens:       section.EstimatedTokens,
+		Truncated:        section.Truncated,
+	}
+	return mcpToolJSON(section), rec
 }
 
 type mcpContextArgs struct {
@@ -661,32 +712,100 @@ type mcpContextArgs struct {
 	Site      string   `json:"site"`
 	Tag       string   `json:"tag"`
 	Section   string   `json:"section"`
+	MinTrust  string   `json:"minTrust"`
 }
 
-func contextTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
+func contextToolWithReceipt(fed *wiki.Federator, raw json.RawMessage) (map[string]any, *accessReceipt) {
 	var args mcpContextArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return mcpToolError("invalid context_for arguments")
+		return mcpToolError("invalid context_for arguments"), nil
 	}
 	if strings.TrimSpace(args.Query) == "" {
-		return mcpToolError("query is required")
+		return mcpToolError("query is required"), nil
 	}
 	if args.MaxTokens < 0 || args.MaxTokens > 32000 {
-		return mcpToolError("maxTokens must be between 1 and 32000")
+		return mcpToolError("maxTokens must be between 1 and 32000"), nil
 	}
 	if args.Limit == 0 {
 		args.Limit = 10
 	}
 	if args.Limit < 1 || args.Limit > 20 {
-		return mcpToolError("limit must be between 1 and 20")
+		return mcpToolError("limit must be between 1 and 20"), nil
 	}
 	resp, err := fed.ContextFor(args.Query, wiki.SearchOptions{
-		Limit: args.Limit, Site: args.Site, Tag: args.Tag, Section: args.Section,
+		Limit: args.Limit, Site: args.Site, Tag: args.Tag, Section: args.Section, MinTrust: args.MinTrust,
 	}, args.MaxTokens, args.Sources)
 	if err != nil {
-		return mcpToolError(err.Error())
+		return mcpToolError(err.Error()), nil
 	}
-	return mcpToolJSON(resp)
+	rec := &accessReceipt{
+		Tool:             "context_for",
+		Target:           resp.Query,
+		SectionsReturned: len(resp.Results),
+		UsedTokens:       resp.EstimatedTokens,
+		Truncated:        resp.Truncated,
+	}
+	if resp.Receipt != nil {
+		rec.SectionsDropped = resp.Receipt.SectionsDropped
+	}
+	return mcpToolJSON(resp), rec
+}
+
+type mcpRulesArgs struct {
+	Path         string   `json:"path"`
+	PageType     string   `json:"pageType"`
+	Tags         []string `json:"tags"`
+	Task         string   `json:"task"`
+	Sources      []string `json:"sources"`
+	IncludeDraft bool     `json:"includeDraft"`
+}
+
+func rulesToolWithReceipt(fed *wiki.Federator, raw json.RawMessage) (map[string]any, *accessReceipt) {
+	var args mcpRulesArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return mcpToolError("invalid rules_for arguments"), nil
+	}
+	resp, err := fed.RulesFor(wiki.RulesQuery{
+		Path: args.Path, PageType: args.PageType, Tags: args.Tags,
+		Task: args.Task, IncludeDraft: args.IncludeDraft,
+	}, args.Sources)
+	if err != nil {
+		return mcpToolError(err.Error()), nil
+	}
+	rec := &accessReceipt{
+		Tool:             "rules_for",
+		Target:           args.Path,
+		SectionsReturned: resp.Total,
+	}
+	return mcpToolJSON(resp), rec
+}
+
+type accessReceipt struct {
+	Timestamp        string `json:"ts"`
+	Tool             string `json:"tool"`
+	Target           string `json:"target,omitempty"`
+	SectionsReturned int    `json:"sectionsReturned"`
+	SectionsDropped  int    `json:"sectionsDropped,omitempty"`
+	UsedTokens       int    `json:"usedTokens,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+}
+
+func (s *mcpServer) logReceipt(rec *accessReceipt) {
+	if s.accessLogPath == "" || rec == nil {
+		return
+	}
+	rec.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(s.accessLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "okf-wiki: access log: %v\n", err)
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(line, '\n'))
 }
 
 type mcpNeighborsArgs struct {

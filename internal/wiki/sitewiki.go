@@ -81,6 +81,10 @@ type Page struct {
 	sourceHash   string
 	// Watches holds optional x-watches repo-relative globs used by code-drift checks.
 	Watches []string
+	// AppliesTo holds optional applies_to / x-applies-to globs for rule matching.
+	AppliesTo []string
+	// ruleText keeps the verbatim Markdown body (without frontmatter) only for rule pages.
+	ruleText string
 	// headingIDs records every heading anchor id emitted for the page (including
 	// generated sections such as Sources) for in-bundle fragment validation.
 	headingIDs map[string]bool
@@ -178,6 +182,8 @@ type Renderer struct {
 	crossBroken []HealthLink
 	// treeFindings collects page-level check findings across a multi-site tree.
 	treeFindings []CheckFinding
+	// aggregatedRules collects rule pages across a multi-site tree.
+	aggregatedRules []RuleEntry
 	// backlinks indexes recorded page links by target slug for the Connections
 	// panel, grouped by the page they came from. It is built once, after the
 	// pages are loaded.
@@ -469,6 +475,9 @@ func (r *Renderer) renderInto(out, site string) error {
 	pages := r.agentPagesAt(r.agentURLBase())
 	r.crossEdges, r.crossBroken = r.crossWikiLinks(r.treeWikis)
 	if err := r.writeAgentFiles(site, title, r.siteDescription, r.generatedAt, pages); err != nil {
+		return err
+	}
+	if err := writeRulesIndex(site, r.BuildRulesIndex(pages)); err != nil {
 		return err
 	}
 	if err := writeAgentChanges(site, r.previousPages, pages, r.generatedAt); err != nil {
@@ -764,6 +773,8 @@ type frontmatter struct {
 	Executor       mappingField[Executor]      `yaml:"executor"`
 	Attester       mappingField[Attester]      `yaml:"attester"`
 	Watches        stringList                  `yaml:"x-watches"`
+	AppliesTo      stringList                  `yaml:"applies_to"`
+	XAppliesTo     stringList                  `yaml:"x-applies-to"`
 	OKFVersion     string                      `yaml:"okf_version"`
 	License        string                      `yaml:"license"`
 	hasFrontmatter bool
@@ -871,6 +882,7 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 		TrustTier:    trustTier(fm.Generated.Value.At, verified),
 		Contract:     contract,
 		Watches:      []string(fm.Watches),
+		AppliesTo:    mergeStringLists(fm.AppliesTo, fm.XAppliesTo),
 		Title:        fm.Title,
 		Nav:          fm.Nav,
 	}
@@ -1005,6 +1017,9 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 	// heading walk that assigned ids and before anything reads the tree.
 	r.applySources(doc, &p, usedIDs)
 	p.rawBody = nil
+	if isRulePage(p) {
+		p.ruleText = string(body)
+	}
 	p.headingIDs = usedIDs
 	p.searchChunks = extractSearchChunks(doc, src)
 

@@ -68,17 +68,34 @@ func TestMCPInitializeAndTools(t *testing.T) {
 	}
 	result = resp.Result.(map[string]any)
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 10 {
+	if !ok || len(tools) != 11 {
 		t.Fatalf("tools = %+v", result["tools"])
 	}
 	names := map[string]bool{}
 	for _, item := range tools {
 		names[item.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"search_wiki", "read_page", "read_section", "context_for", "neighbors", "path", "changes", "health", "suggest_pages", "list_sources"} {
+	for _, want := range []string{"search_wiki", "read_page", "read_section", "context_for", "neighbors", "path", "changes", "health", "suggest_pages", "rules_for", "list_sources"} {
 		if !names[want] {
 			t.Errorf("tools are missing %q: %v", want, names)
 		}
+	}
+}
+
+// TestMCPAccessLogReceipts checks that rules_for and context_for append JSONL
+// retrieval receipts when access logging is configured.
+func TestMCPAccessLogReceipts(t *testing.T) {
+	s := testMCPServer(t)
+	logFile := filepath.Join(t.TempDir(), "access.jsonl")
+	s.accessLogPath = logFile
+	_ = s.handle([]byte(`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"rules_for","arguments":{"path":"docs/index.md"}}}`))
+	_ = s.handle([]byte(`{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"context_for","arguments":{"query":"install","maxTokens":100}}}`))
+	rawLog, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("access log not written: %v", err)
+	}
+	if !strings.Contains(string(rawLog), `"tool":"rules_for"`) || !strings.Contains(string(rawLog), `"tool":"context_for"`) {
+		t.Errorf("access log missing expected entries: %s", string(rawLog))
 	}
 }
 
