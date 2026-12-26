@@ -146,6 +146,9 @@ type AgentSource struct {
 	Rules      RulesIndex
 	HasRules   bool
 	RulesErr   string
+	Digest     Digest
+	HasDigest  bool
+	DigestErr  string
 }
 
 // LoadAgentSource loads the published agent surface from one reader.
@@ -191,6 +194,16 @@ func LoadAgentSource(name, base string, read SourceReader) (*AgentSource, error)
 		}
 	} else {
 		src.RulesErr = err.Error()
+	}
+	if digest, err := LoadDigestFrom(read); err == nil {
+		src.Digest = digest
+		src.HasDigest = true
+		if digest.RenderID != "" && corpus.RenderID != "" && digest.RenderID != corpus.RenderID {
+			src.HasDigest = false
+			src.DigestErr = "digest.json is from another render"
+		}
+	} else {
+		src.DigestErr = err.Error()
 	}
 	return src, nil
 }
@@ -252,6 +265,19 @@ func (s *AgentSource) Namespace(prefix string) {
 	}
 	for i := range s.Rules.Rules {
 		s.Rules.Rules[i].PageID = prefix + ":" + s.Rules.Rules[i].PageID
+	}
+	prefixDigest := func(items []DigestItem) {
+		for i := range items {
+			items[i].ID = prefix + ":" + items[i].ID
+		}
+	}
+	prefixDigest(s.Digest.Attention)
+	prefixDigest(s.Digest.Drafts)
+	prefixDigest(s.Digest.Stale)
+	prefixDigest(s.Digest.Drifted)
+	prefixDigest(s.Digest.Decisions)
+	for i := range s.Digest.RecentChanges {
+		s.Digest.RecentChanges[i].ID = prefix + ":" + s.Digest.RecentChanges[i].ID
 	}
 }
 
@@ -644,6 +670,7 @@ type SourceInfo struct {
 	HasChanges bool   `json:"hasChanges"`
 	HasHealth  bool   `json:"hasHealth"`
 	HasRules   bool   `json:"hasRules"`
+	HasDigest  bool   `json:"hasDigest"`
 }
 
 func (f *Federator) Info() []SourceInfo {
@@ -651,10 +678,26 @@ func (f *Federator) Info() []SourceInfo {
 	for _, s := range f.Sources {
 		out = append(out, SourceInfo{
 			Name: s.Name, Base: s.Base, RenderID: s.Corpus.RenderID,
-			HasChanges: s.HasChanges, HasHealth: s.HasHealth, HasRules: s.HasRules,
+			HasChanges: s.HasChanges, HasHealth: s.HasHealth, HasRules: s.HasRules, HasDigest: s.HasDigest,
 		})
 	}
 	return out
+}
+
+// Digest returns the human attention briefing for one source, optionally
+// filtering recent log entries to the last N days.
+func (f *Federator) Digest(source string, days int) (Digest, error) {
+	s, err := f.Source(source)
+	if err != nil {
+		return Digest{}, err
+	}
+	if !s.HasDigest {
+		if s.DigestErr != "" {
+			return Digest{}, fmt.Errorf("%s: %s", s.Name, s.DigestErr)
+		}
+		return Digest{}, fmt.Errorf("%s: digest.json is unavailable", s.Name)
+	}
+	return s.Digest.FilterDays(days), nil
 }
 
 // RulesFor returns verbatim rules matching q across the selected sources.

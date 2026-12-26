@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -177,6 +178,9 @@ type GraphNode struct {
 	SectionID string   `json:"sectionId,omitempty"`
 	Type      string   `json:"type,omitempty"`
 	Status    string   `json:"status,omitempty"`
+	Trust     string   `json:"trust,omitempty"`
+	Stale     bool     `json:"stale,omitempty"`
+	Drifted   bool     `json:"drifted,omitempty"`
 	Tags      []string `json:"tags,omitempty"`
 	Stub      bool     `json:"stub,omitempty"`
 	// Site and SiteKey are set only in a tree's aggregate, where they name the
@@ -224,6 +228,24 @@ func (r *Renderer) BuildGraph() GraphIndex {
 	g := GraphIndex{Version: graphVersion, Nodes: []GraphNode{}, Edges: []GraphEdge{}}
 	byID := make(map[string]int)
 	pageSet := map[string]bool{}
+	now, err := time.Parse("2006-01-02", r.generatedAt)
+	if err != nil {
+		now = time.Now().UTC()
+	}
+	driftedSet := map[string]bool{}
+	if r.cfg.Repo != "" {
+		if drift := newDriftResolver(r.cfg.Content, r.cfg.Repo); drift != nil {
+			for _, s := range r.sections {
+				for _, p := range s.Pages {
+					for _, f := range drift.checkPage(p) {
+						if f.Rule == "okf/drift/code-changed" || f.Rule == "okf/drift/source-missing" {
+							driftedSet[p.Slug] = true
+						}
+					}
+				}
+			}
+		}
+	}
 
 	for _, s := range r.sections {
 		for _, p := range s.Pages {
@@ -241,6 +263,9 @@ func (r *Renderer) BuildGraph() GraphIndex {
 				SectionID: s.ID,
 				Type:      p.Type,
 				Status:    p.Status,
+				Trust:     p.TrustTier,
+				Stale:     staleStatus(p.StaleAfter, now) != staleFresh,
+				Drifted:   driftedSet[p.Slug],
 				Tags:      p.Tags,
 			})
 		}
@@ -429,6 +454,7 @@ func (r *Renderer) graphPageBody(inline []byte) string {
 	b.WriteString(`<label class="graph-check" id="graphSectionsField"><input type="checkbox" id="graphSections" checked> Sections</label>`)
 	b.WriteString(`<label class="graph-check" id="graphTagHubsField"><input type="checkbox" id="graphTagHubs" checked> Tag hubs</label>`)
 	b.WriteString(`<label class="graph-check" id="graphLabelsField"><input type="checkbox" id="graphLabels" checked> Labels</label>`)
+	b.WriteString(`<label class="graph-check" id="graphTrustField"><input type="checkbox" id="graphTrust"> Color by trust</label>`)
 	b.WriteString(`</div></details>`)
 	b.WriteString(`<details class="graph-path" id="graphPath"><summary class="graph-path-summary">Path between pages</summary><div class="graph-path-controls"><label class="graph-field"><span class="graph-field-label">From</span><select id="graphPathFrom"></select></label><label class="graph-field"><span class="graph-field-label">To</span><select id="graphPathTo"></select></label><button type="button" class="graph-fit" id="graphPathFind">Find path</button><button type="button" class="graph-fit" id="graphPathClear" hidden>Clear path</button></div><p class="graph-path-status" id="graphPathStatus" role="status" aria-live="polite"></p></details>`)
 	b.WriteString(`<details class="graph-menu graph-export"><summary class="graph-menu-summary">Export</summary><div class="graph-menu-panel graph-menu-end">`)
@@ -440,6 +466,7 @@ func (r *Renderer) graphPageBody(inline []byte) string {
 	b.WriteString(`</div></div>`)
 	b.WriteString(`<p class="graph-status" id="graphStatus" role="status">Loading the graph...</p>`)
 	b.WriteString(`<button type="button" class="graph-log-toggle" hidden></button>`)
+	b.WriteString(`<div class="graph-trust-legend" id="graphTrustLegend" hidden><span class="trust-key trust-human">Human-reviewed</span><span class="trust-key trust-machine">Machine-confirmed</span><span class="trust-key trust-unverified">Unverified</span><span class="trust-key trust-stale">Stale / drifted</span></div>`)
 	b.WriteString(`<div class="graph-main">`)
 	b.WriteString(`<div class="graph-canvas"><svg id="graphSvg" viewBox="0 0 1000 700" role="group" aria-labelledby="graphTitle graphDesc" preserveAspectRatio="xMidYMid meet">`)
 	b.WriteString(`<title id="graphTitle">Knowledge graph</title><desc id="graphDesc">Wikis, pages and tags as nodes. Drag a node to move it, scroll to zoom, drag the background to pan, and use the arrow keys to move between nodes.</desc>`)

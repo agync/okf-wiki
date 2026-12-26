@@ -1576,6 +1576,7 @@ a.search-group-more:hover { color: var(--color-accent-text); text-decoration: un
      moves to a labelled row in the drawer, with the same 44px touch floor. */
   .site-header .nav-cluster { gap: var(--space-1); }
   .bundle-btn { display: none; }
+  .digest-btn { display: none; }
   .side-download {
     display: block; margin-top: var(--space-5); padding-top: var(--space-4);
     border-top: 1px solid var(--color-line);
@@ -2058,8 +2059,62 @@ a.search-group-more:hover { color: var(--color-accent-text); text-decoration: un
   color: var(--color-heading); background: var(--color-surface);
 }
 .graph-noscript { margin-top: var(--space-3); color: var(--color-text-muted); }
-.graph-btn, .bundle-btn { padding: 0 var(--space-2); text-decoration: none; }
-.graph-btn[aria-current="page"] { color: var(--color-accent-text); background: var(--color-accent-soft); }
+.graph-btn, .bundle-btn, .digest-btn { padding: 0 var(--space-2); text-decoration: none; }
+.graph-btn[aria-current="page"], .digest-btn[aria-current="page"] { color: var(--color-accent-text); background: var(--color-accent-soft); }
+
+.side-digest { display: none; }
+@media (max-width: 620px) { .side-digest { display: block; } }
+
+/* Trust overlay mode */
+.graph-trust-legend {
+  display: flex; flex-wrap: wrap; gap: var(--space-3);
+  margin: var(--space-2) 0; font-family: var(--font-ui); font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.graph-trust-legend[hidden] { display: none; }
+.trust-key::before {
+  content: ""; display: inline-block; width: 10px; height: 10px;
+  border-radius: 50%; margin-right: 6px; vertical-align: -1px;
+}
+.trust-key.trust-human::before { background: #2ea44f; }
+.trust-key.trust-machine::before { background: #3b82f6; }
+.trust-key.trust-unverified::before { background: #9ca3af; }
+.trust-key.trust-stale::before { background: #dc2626; }
+.graph-app.color-trust .graph-node-group.trust-human circle { fill: #2ea44f; }
+.graph-app.color-trust .graph-node-group.trust-machine circle { fill: #3b82f6; }
+.graph-app.color-trust .graph-node-group.trust-unverified circle { fill: #9ca3af; }
+.graph-app.color-trust .graph-node-group.trust-stale circle { fill: #dc2626; }
+.graph-app.color-trust .graph-node-group.status-draft circle { stroke: var(--color-heading); stroke-dasharray: 3 2; stroke-width: 1.5; }
+.graph-list-trust { color: var(--color-text-muted); }
+
+/* Digest briefing view */
+.digest-app { margin-top: var(--space-4); }
+.digest-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-3); margin-bottom: var(--space-5);
+}
+.digest-stat {
+  border: 1px solid var(--color-line); border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: 2px;
+}
+.digest-stat-val { font-size: var(--text-xl); font-weight: var(--fw-semibold); color: var(--color-heading); }
+.digest-stat-label { font-family: var(--font-ui); font-size: var(--text-xs); color: var(--color-text-muted); }
+.digest-filters { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); }
+.digest-win {
+  font-family: var(--font-ui); font-size: var(--text-xs);
+  border: 1px solid var(--color-line); border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-muted);
+  padding: 6px var(--space-3); cursor: pointer;
+}
+.digest-win.is-active {
+  color: var(--color-accent-text); background: var(--color-accent-soft); border-color: var(--color-accent);
+}
+.digest-table-wrap { overflow-x: auto; }
+.digest-log-list { list-style: none; padding-left: 0; }
+.digest-log-list li { padding: var(--space-2) 0; border-bottom: 1px solid var(--color-line); }
+.digest-log-list li[hidden] { display: none; }
+.digest-date { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); margin-right: var(--space-2); }
+.digest-desc { display: block; font-size: var(--text-sm); color: var(--color-text-muted); margin-top: 2px; }
 /* On a phone the row is the filter and a Filters button, and everything else
    waits in a collapsed two-column panel, so the map is on the first screen.
    The status line drops under the map, ahead of the details and the list. */

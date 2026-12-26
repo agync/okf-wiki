@@ -297,6 +297,15 @@ func (r *Renderer) writeSiteHealth() error {
 		if err := writeAgentHealth(s.dir, s.pages, s.graph, r.generatedAt, s.report, extra...); err != nil {
 			return err
 		}
+		h := buildGraphHealth(s.graph, s.pages, r.generatedAt, extra...)
+		mergeCheckIntoHealth(&h, s.report)
+		shell := *r
+		shell.cfg.Base = siteBase(r.cfg.base(), s.rel)
+		shell.treeBase = r.cfg.base()
+		shell.siteRel = s.rel
+		if err := shell.writeDigest(s.dir, BuildDigest(s.pages, s.graph, h, r.generatedAt)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

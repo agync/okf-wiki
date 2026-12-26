@@ -265,7 +265,7 @@ stdio server:
 }
 ```
 
-The server exposes eleven read-only tools:
+The server exposes twelve read-only tools:
 
 | Tool | Arguments | Returns |
 | :--- | :--- | :--- |
@@ -280,6 +280,7 @@ The server exposes eleven read-only tools:
 | `path` | `source`, `from`, `to`, `maxDepth`, `kinds` | The shortest undirected path and its edges. |
 | `changes` | `source` | Pages added, changed or removed in the latest render. |
 | `health` | `source` | Broken links, orphans, tag-only pages, cycles, stale pages, drifted pages, page findings and most connected pages. |
+| `digest` | `source`, `days` | Attention queue, trust coverage, open drafts, drifted/stale pages, decisions, and recent changes. |
 
 `read_page` defaults to 4,000 tokens, `read_section` to 2,000 and `context_for`
 to 3,000. The limit is an estimate of four bytes per token, not a model
@@ -399,7 +400,7 @@ that wiki's directory. The per-wiki search and graph catalogues stay relative to
 the render root, because the browser fetches them from there.
 
 The generated files reserve `llms.txt`, `pages.json`, `changes.json`,
-`health.json` and `rules.json` at every wiki's base. With `--bundle`, every wiki also reserves
+`health.json`, `rules.json`, `digest.json` and `digest.html` at every wiki's base. With `--bundle`, every wiki also reserves
 `okf-bundle.zip` at its own base. A bundle that already contains one of those
 names fails the render and names the collision rather than overwriting the
 reader's file.

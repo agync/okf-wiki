@@ -147,6 +147,8 @@ type Renderer struct {
 	// column and the header control reads as current. Only the graph page's
 	// shell sets it.
 	graphPage bool
+	// digestPage marks the synthetic digest view page.
+	digestPage bool
 	// aggregated collects the search index of a tree render, wiki by wiki, so
 	// the whole tree gets one index at its base.
 	aggregated SearchIndex
@@ -488,7 +490,13 @@ func (r *Renderer) renderInto(out, site string) error {
 	// a root wiki have nothing above them.
 	if !r.nested || r.siteRel == "" {
 		report := r.Check(CheckOptions{Repo: r.cfg.Repo})
-		if err := writeAgentHealth(site, pages, r.BuildGraph(), r.generatedAt, report, r.crossBroken...); err != nil {
+		g := r.BuildGraph()
+		h := buildGraphHealth(g, pages, r.generatedAt, r.crossBroken...)
+		mergeCheckIntoHealth(&h, report)
+		if err := writeAgentHealth(site, pages, g, r.generatedAt, report, r.crossBroken...); err != nil {
+			return err
+		}
+		if err := r.writeDigest(site, BuildDigest(pages, g, h, r.generatedAt)); err != nil {
 			return err
 		}
 	} else {

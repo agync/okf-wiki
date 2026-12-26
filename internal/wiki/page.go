@@ -82,6 +82,10 @@ type shellData struct {
 	// GraphHref is the graph page's URL: GraphBase plus graph.html, with a
 	// site query when the page belongs to a wiki of a multi-site tree.
 	GraphHref string
+	// DigestHref is the digest page's URL beside the graph view.
+	DigestHref string
+	// DigestPage marks the digest view itself.
+	DigestPage bool
 	// BundleHref is this wiki's archive, at its own base beside its pages.
 	// Empty on a group index or the tree's graph view, which have no bundle of
 	// their own.
@@ -495,6 +499,8 @@ func (r *Renderer) RenderPage(p Page) (string, error) {
 		SearchBase:     searchBase,
 		GraphBase:      graphBase,
 		GraphHref:      r.graphHref(),
+		DigestHref:     r.urlBase() + "digest.html",
+		DigestPage:     r.digestPage,
 		BundleHref:     bundleHref,
 		MarkdownHref:   markdown,
 		LLMSHref:       base + "llms.txt",

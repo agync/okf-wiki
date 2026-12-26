@@ -56,6 +56,8 @@
   var sectionsCheck = document.getElementById('graphSections');
   var tagHubsCheck = document.getElementById('graphTagHubs');
   var labels = document.getElementById('graphLabels');
+  var trustCheck = document.getElementById('graphTrust');
+  var trustLegend = document.getElementById('graphTrustLegend');
   var pathFrom = document.getElementById('graphPathFrom');
   var pathTo = document.getElementById('graphPathTo');
   var pathFind = document.getElementById('graphPathFind');
@@ -860,6 +862,13 @@
       counts.textContent = links.linksIn + ' in / ' + links.linksOut + ' out';
       meta.appendChild(kind);
       meta.appendChild(counts);
+      if (n.kind === 'page' && !n.stub) {
+        var trustTag = document.createElement('span');
+        trustTag.className = 'graph-list-trust';
+        var label = n.drifted ? 'drifted' : n.stale ? 'stale' : (n.trust || 'unverified');
+        trustTag.textContent = label;
+        meta.appendChild(trustTag);
+      }
       if (n.tags.length) {
         var tags = document.createElement('span');
         tags.className = 'graph-list-tags';
@@ -1134,6 +1143,10 @@
     if (!state.showTagHubs && k === 'tag') k = 'all';
     kind.value = (k === 'page' || k === 'tag' || k === 'stub') ? k : 'all';
     filter.value = params.get('q') || '';
+    if (trustCheck) {
+      trustCheck.checked = params.get('color') === 'trust';
+      applyTrustMode();
+    }
     var wanted = params.getAll('tag').map(function (value) {
       return tagSlug(String(value).trim());
     }).filter(function (value) { return !!value; });
@@ -1164,6 +1177,8 @@
     params.delete('tag');
     params.delete('site');
     params.delete('type');
+    params.delete('color');
+    if (trustCheck && trustCheck.checked) params.set('color', 'trust');
     var focus = null;
     if (!state.siteMap) {
       if (state.selected && state.focus) {
@@ -2248,7 +2263,15 @@
 
     state.nodes.forEach(function (n) {
       var g = document.createElementNS(NS, 'g');
-      g.setAttribute('class', 'graph-node-group ' + n.kind + (n.stub ? ' stub' : ''));
+      var trustClass = '';
+      if (n.kind === 'page' && !n.stub) {
+        if (n.drifted || n.stale) trustClass = ' trust-stale';
+        else if (n.trust === 'human-reviewed') trustClass = ' trust-human';
+        else if (n.trust === 'machine-confirmed') trustClass = ' trust-machine';
+        else trustClass = ' trust-unverified';
+        if (n.status === 'draft') trustClass += ' status-draft';
+      }
+      g.setAttribute('class', 'graph-node-group ' + n.kind + (n.stub ? ' stub' : '') + trustClass);
       g.setAttribute('data-id', n.id);
       if (n.short !== n.title) {
         var full = document.createElementNS(NS, 'title');
@@ -3267,7 +3290,19 @@
     applyFilter();
     syncURL('push');
   });
+  function applyTrustMode() {
+    var on = !!(trustCheck && trustCheck.checked);
+    app.classList.toggle('color-trust', on);
+    if (trustLegend) trustLegend.hidden = !on;
+  }
+
   labels.addEventListener('change', applyLabels);
+  if (trustCheck) {
+    trustCheck.addEventListener('change', function () {
+      applyTrustMode();
+      syncURL('replace');
+    });
+  }
   if (sectionsCheck) {
     sectionsCheck.addEventListener('change', function () {
       state.clusterSections = sectionsCheck.checked;

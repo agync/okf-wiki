@@ -7,13 +7,11 @@ tags: [design, roadmap, agents, health]
 
 # Capability candidates
 
-This is a working list, like [Graph evolution](graph-evolution.md), not a decided
-design. One item has shipped: page planning, as `okf-wiki similar` and the MCP
-`suggest_pages` tool. The OKF v0.3 work publishes `sources`, `verified`, the
-trust tier and the Attested Computation contract in `pages.json`; validator
-findings and page-level health checks remain. The rest records what the LLM Wiki
-pattern and the projects built on it suggest that okf-wiki should consider, what
-the evidence for each one is, and how small the first version could be.
+This is a working list, like [Graph evolution](graph-evolution.md). Candidates 1
+through 6 have shipped: `okf-wiki check` (with provenance and code-drift),
+`okf-wiki similar` / `suggest_pages`, `context_for` receipts and `--access-log`,
+`rules.json` / `rules_for`, and the static `digest.html` / `digest.json` view
+with MCP `digest`. Only the optional semantic sidecar remains.
 
 The pattern itself is assessed in the investigations wiki, under
 `research/investigations/methods/llm-wiki/`. The finding that matters for this

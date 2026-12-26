@@ -37,7 +37,7 @@ index open the wiki map. The Wiki control switches between the two.
 ## Reading it
 
 On a desktop the controls take one row above the drawing: Filter, then Wiki,
-Type, Show and Tags, a **Display** menu holding Sections, Tag hubs and Labels,
+Type, Show and Tags, a **Display** menu holding Sections, Tag hubs, Labels and Color by trust,
 Path between pages, and an **Export** menu at the far right. **Fit** sits on
 the drawing itself, in its top-right corner. At 720px and narrower the row is
 Filter and a **Filters** button, which opens the rest as a two-column panel, so
@@ -95,6 +95,9 @@ Display and Export menus close on a click outside them or on Escape.
   in, or as soon as a filter or focus asks for them. A small graph that already
   fits at a readable scale can show page names immediately. Names keep their
   screen size at every zoom. Hover a node or select it to reveal its own name.
+- **Color by trust** colours page nodes by `human-reviewed`,
+  `machine-confirmed`, `unverified`, or `stale`/`drifted` (URL `?color=trust`)
+  and outlines drafts with a dashed stroke.
 - **Long titles**. A title can be longer than a name, because a log entry or a
   generated page may carry its summary there. The view draws the catalogue's
   `label`, which the render keeps to about 64 characters from the first

@@ -68,14 +68,14 @@ func TestMCPInitializeAndTools(t *testing.T) {
 	}
 	result = resp.Result.(map[string]any)
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 11 {
+	if !ok || len(tools) != 12 {
 		t.Fatalf("tools = %+v", result["tools"])
 	}
 	names := map[string]bool{}
 	for _, item := range tools {
 		names[item.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"search_wiki", "read_page", "read_section", "context_for", "neighbors", "path", "changes", "health", "suggest_pages", "rules_for", "list_sources"} {
+	for _, want := range []string{"search_wiki", "read_page", "read_section", "context_for", "neighbors", "path", "changes", "health", "suggest_pages", "rules_for", "digest", "list_sources"} {
 		if !names[want] {
 			t.Errorf("tools are missing %q: %v", want, names)
 		}
@@ -229,6 +229,11 @@ func TestMCPReadAndContext(t *testing.T) {
 			name: "health",
 			line: `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"health","arguments":{}}}`,
 			want: "\"brokenLinks\":[]",
+		},
+		{
+			name: "digest",
+			line: `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"digest","arguments":{"days":7}}}`,
+			want: "\"attention\":[",
 		},
 	}
 	for _, tc := range cases {
