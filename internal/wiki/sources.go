@@ -42,10 +42,23 @@ func (r *Renderer) applySources(doc ast.Node, p *Page, usedIDs map[string]bool) 
 	byID := map[string]int{}
 	for i := range p.Sources {
 		if id := strings.TrimSpace(p.Sources[i].ID); id != "" {
-			if _, dup := byID[id]; !dup {
+			if _, dup := byID[id]; dup {
+				p.sourceDuplicateIDs = append(p.sourceDuplicateIDs, id)
+			} else {
 				byID[id] = i + 1
 			}
 		}
+	}
+	unmatchedSeen := map[string]bool{}
+	recordUnmatched := func(id string) {
+		if id == "" || unmatchedSeen[id] {
+			return
+		}
+		if _, ok := byID[id]; ok {
+			return
+		}
+		unmatchedSeen[id] = true
+		p.footnoteUnmatched = append(p.footnoteUnmatched, id)
 	}
 	// Footnote links carry an index, not a label; the definitions map index
 	// back to label. Collection precedes mutation throughout, so no walk
@@ -62,6 +75,11 @@ func (r *Renderer) applySources(doc ast.Node, p *Page, usedIDs map[string]bool) 
 		}
 		return ast.WalkContinue, nil
 	})
+	// Goldmark splits punctuation around [^label] and leaves undefined
+	// references as plain text, so scan the body outside code fences/spans.
+	for _, label := range findFootnoteRefsInBody(p.rawBody) {
+		recordUnmatched(label)
+	}
 	type cite struct {
 		link *footnoteast.FootnoteLink
 		id   string
@@ -82,6 +100,7 @@ func (r *Renderer) applySources(doc ast.Node, p *Page, usedIDs map[string]bool) 
 		}
 		id := strings.TrimSpace(label)
 		if _, ok := byID[id]; !ok {
+			recordUnmatched(id)
 			return ast.WalkContinue, nil
 		}
 		cites = append(cites, cite{link: fl, id: id})
@@ -213,6 +232,71 @@ func sourceMeta(s *Source) []string {
 			d = t.Format("2 Jan 2006")
 		}
 		out = append(out, d)
+	}
+	return out
+}
+
+func findFootnoteRefsInBody(body []byte) []string {
+	var out []string
+	lines := strings.Split(string(body), "\n")
+	fence := ""
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") {
+			fence = "```"
+			continue
+		}
+		if strings.HasPrefix(trimmed, "~~~") {
+			fence = "~~~"
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[^") && strings.Contains(trimmed, "]:") {
+			continue
+		}
+		out = append(out, findFootnoteRefs(stripInlineCode(line))...)
+	}
+	return out
+}
+
+func stripInlineCode(s string) string {
+	var b strings.Builder
+	inCode := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			inCode = !inCode
+			continue
+		}
+		if !inCode {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func findFootnoteRefs(s string) []string {
+	var out []string
+	for {
+		i := strings.Index(s, "[^")
+		if i < 0 {
+			break
+		}
+		rest := s[i+2:]
+		j := strings.IndexByte(rest, ']')
+		if j < 0 {
+			break
+		}
+		label := strings.TrimSpace(rest[:j])
+		after := rest[j+1:]
+		if label != "" && !strings.HasPrefix(after, ":") {
+			out = append(out, label)
+		}
+		s = after
 	}
 	return out
 }

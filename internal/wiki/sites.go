@@ -273,10 +273,11 @@ func readPreviousSitePages(siteDir string, n *siteNode) (map[string][]AgentPage,
 // names the wiki's own pages, so a broken link across wikis has to lose the
 // tree namespace before it is written.
 type siteHealth struct {
-	rel   string
-	dir   string
-	pages []AgentPage
-	graph GraphIndex
+	rel    string
+	dir    string
+	pages  []AgentPage
+	graph  GraphIndex
+	report CheckReport
 }
 
 // writeSiteHealth writes each wiki's health report now that every wiki has
@@ -293,7 +294,7 @@ func (r *Renderer) writeSiteHealth() error {
 			b.From = strings.TrimPrefix(b.From, prefix)
 			extra = append(extra, b)
 		}
-		if err := writeAgentHealth(s.dir, s.pages, s.graph, r.generatedAt, extra...); err != nil {
+		if err := writeAgentHealth(s.dir, s.pages, s.graph, r.generatedAt, s.report, extra...); err != nil {
 			return err
 		}
 	}
@@ -399,6 +400,10 @@ func (r *Renderer) renderSite(root string, n *siteNode, trail []treeCrumb) (int,
 		r.treeSites = append(r.treeSites, agentSiteLink{Rel: n.rel, Title: title, Description: description, Pages: len(pages)})
 		if sub.pendingHealth != nil {
 			r.siteHealths = append(r.siteHealths, *sub.pendingHealth)
+			for _, f := range sub.pendingHealth.report.Findings {
+				f.Page = n.rel + ":" + f.Page
+				r.treeFindings = append(r.treeFindings, f)
+			}
 		}
 	}
 	return 1, nil

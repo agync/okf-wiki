@@ -229,6 +229,14 @@ func (s *AgentSource) Namespace(prefix string) {
 			s.Health.Cycles[i][j] = prefix + ":" + s.Health.Cycles[i][j]
 		}
 	}
+	for i := range s.Health.Drifted {
+		s.Health.Drifted[i].ID = prefix + ":" + s.Health.Drifted[i].ID
+	}
+	for i := range s.Health.Findings {
+		if s.Health.Findings[i].Page != "" {
+			s.Health.Findings[i].Page = prefix + ":" + s.Health.Findings[i].Page
+		}
+	}
 }
 
 // Federator queries a set of loaded sources.

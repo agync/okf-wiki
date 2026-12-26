@@ -24,12 +24,13 @@ const graphVersion = 1
 // a stub instead of a dead edge. A cross-wiki target is resolved by the tree
 // after every wiki has rendered.
 type pageLink struct {
-	To          string
-	Cross       string // tree-relative page path when the link leaves this wiki
-	BrokenCross string // tree-relative path whose wiki was not rendered
-	Anchor      string
-	Heading     string
-	Text        string
+	To           string
+	TargetAnchor string
+	Cross        string // tree-relative page path when the link leaves this wiki
+	BrokenCross  string // tree-relative path whose wiki was not rendered
+	Anchor       string
+	Heading      string
+	Text         string
 }
 
 // pageTitle is the page's display title, falling back to its slug when neither
