@@ -211,6 +211,9 @@ func BuildDigest(pages []AgentPage, graph GraphIndex, health GraphHealth, genera
 		}
 		return d.Decisions[i].ID < d.Decisions[j].ID
 	})
+	sort.Slice(d.Drafts, func(i, j int) bool { return d.Drafts[i].ID < d.Drafts[j].ID })
+	sort.Slice(d.Stale, func(i, j int) bool { return d.Stale[i].ID < d.Stale[j].ID })
+	sort.Slice(d.Drifted, func(i, j int) bool { return d.Drifted[i].ID < d.Drifted[j].ID })
 
 	d.Summary.Drafts = len(d.Drafts)
 	d.Summary.Stale = len(d.Stale)
@@ -244,14 +247,28 @@ func (d Digest) FilterDays(days int) Digest {
 	return out
 }
 
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func extractDigestDate(p AgentPage) string {
 	slug := similarSlug(p.ID)
 	if len(slug) >= len("logs/2026-12/26") && strings.HasPrefix(slug, "logs/") {
 		rest := strings.TrimPrefix(slug, "logs/")
-		if len(rest) >= 10 && rest[4] == '-' && rest[7] == '/' {
+		if len(rest) >= 10 && rest[4] == '-' && rest[7] == '/' &&
+			allDigits(rest[:4]) && allDigits(rest[5:7]) && allDigits(rest[8:10]) {
 			return rest[:7] + "-" + rest[8:10]
 		}
-		if len(rest) >= 10 && rest[4] == '/' && rest[7] == '/' {
+		if len(rest) >= 10 && rest[4] == '/' && rest[7] == '/' &&
+			allDigits(rest[:4]) && allDigits(rest[5:7]) && allDigits(rest[8:10]) {
 			return rest[:4] + "-" + rest[5:7] + "-" + rest[8:10]
 		}
 	}
@@ -276,7 +293,7 @@ func (r *Renderer) writeDigest(dir string, d Digest) error {
 		Slug:        "digest",
 		Title:       "Digest",
 		Description: "Attention queue, trust coverage, open drafts, drifted pages, and recent changes.",
-		Body:        digestHTMLBody(d),
+		Body:        digestHTMLBody(d, r.urlBase()),
 		Synthetic:   true,
 	})
 	if err != nil {
@@ -285,7 +302,7 @@ func (r *Renderer) writeDigest(dir string, d Digest) error {
 	return os.WriteFile(filepath.Join(dir, "digest.html"), []byte(html), 0o644)
 }
 
-func digestHTMLBody(d Digest) string {
+func digestHTMLBody(d Digest, base string) string {
 	var b strings.Builder
 	s := d.Summary
 	b.WriteString(`<div class="digest-app" id="digestApp" data-generated="`)
@@ -380,7 +397,9 @@ func digestHTMLBody(d Digest) string {
 		renderItems("Decisions", d.Decisions, 20)
 	}
 
-	b.WriteString(`<p><a href="digest.json">digest.json</a></p></div>`)
+	b.WriteString(`<p><a href="`)
+	b.WriteString(template.HTMLEscapeString(base + "digest.json"))
+	b.WriteString(`">digest.json</a></p></div>`)
 	b.WriteString(`<script>(function(){var app=document.getElementById('digestApp');if(!app)return;var list=document.getElementById('digestLogList');if(!list)return;var gen=app.getAttribute('data-generated')||'';var base=gen?new Date(gen+'T00:00:00Z'):new Date();var btns=app.querySelectorAll('.digest-win');btns.forEach(function(btn){btn.addEventListener('click',function(){var days=parseInt(btn.getAttribute('data-days')||'0',10);btns.forEach(function(o){o.classList.toggle('is-active',o===btn);});var cutoff='';if(days>0){var d=new Date(base.getTime()-days*86400000);cutoff=d.toISOString().slice(0,10);}list.querySelectorAll('li').forEach(function(li){var dt=li.getAttribute('data-date')||'';li.hidden=!!(cutoff&&dt<cutoff);});});});})();</script>`)
 	return b.String()
 }

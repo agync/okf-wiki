@@ -93,9 +93,9 @@ yourself.
 | `title` | `Wiki` | document title suffix |
 | `lang` | `en` | language the pages declare, a tag such as `de` or `pt-BR` |
 | `bundle` | `false` | offer the source bundle as `okf-bundle.zip`; only `true` enables it |
-| `check` | `false` | run `okf-wiki check` and write a SARIF 2.1.0 file to `sarif-file` |
+| `check` | `false` | run `okf-wiki check` and write `okf-wiki.sarif` in the workspace root (`sarif-file`) |
 | `check-profile` | `default` | policy profile for `check`: `default`, `docs`, or `research` |
-| `diff-base` | empty | Git ref to compare against; appends Markdown summary and writes `diff-file` |
+| `diff-base` | empty | Git ref to compare against (requires `fetch-depth: 0` or a fetched ref); appends Markdown summary and writes `okf-wiki-diff.md` (`diff-file`) |
 | `sections` | empty | section order, `id:Title` pairs |
 | `nav-links` | empty | header links, `Label=URL` pairs |
 | `deploy` | `false` | publish to GitHub Pages |

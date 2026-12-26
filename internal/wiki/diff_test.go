@@ -103,4 +103,7 @@ func TestDiffGitBase(t *testing.T) {
 	if diff.Summary.PagesAdded != 1 {
 		t.Errorf("git diff summary = %+v, want 1 added page", diff.Summary)
 	}
+	if _, err := DiffGitBase(docs, repo, "--output=/tmp/evil", Config{Brand: Brand{Name: "t"}}); err == nil {
+		t.Error("expected flag-like git ref to be rejected")
+	}
 }

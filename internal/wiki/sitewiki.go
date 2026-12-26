@@ -88,6 +88,8 @@ type Page struct {
 	// headingIDs records every heading anchor id emitted for the page (including
 	// generated sections such as Sources) for in-bundle fragment validation.
 	headingIDs map[string]bool
+	// selfAnchors records fragment-only or same-page anchor links for validation.
+	selfAnchors []string
 	// footnoteUnmatched holds footnote labels that matched no sources[].id when
 	// the page declares a sources list.
 	footnoteUnmatched []string
@@ -459,7 +461,9 @@ func (r *Renderer) renderInto(out, site string) error {
 		}
 	}
 
-	graph, err := r.GraphJSON()
+	report := r.Check(CheckOptions{Repo: r.cfg.Repo})
+	builtGraph := r.buildGraphWithDrifted(driftedSlugsFromReport(report))
+	graph, err := graphJSON(builtGraph)
 	if err != nil {
 		return err
 	}
@@ -489,18 +493,16 @@ func (r *Renderer) renderInto(out, site string) error {
 	// only known to be broken once the sibling has rendered. A single bundle and
 	// a root wiki have nothing above them.
 	if !r.nested || r.siteRel == "" {
-		report := r.Check(CheckOptions{Repo: r.cfg.Repo})
-		g := r.BuildGraph()
-		h := buildGraphHealth(g, pages, r.generatedAt, r.crossBroken...)
+		h := buildGraphHealth(builtGraph, pages, r.generatedAt, r.crossBroken...)
 		mergeCheckIntoHealth(&h, report)
-		if err := writeAgentHealth(site, pages, g, r.generatedAt, report, r.crossBroken...); err != nil {
+		if err := writeGraphHealth(site, h); err != nil {
 			return err
 		}
-		if err := r.writeDigest(site, BuildDigest(pages, g, h, r.generatedAt)); err != nil {
+		if err := r.writeDigest(site, BuildDigest(pages, builtGraph, h, r.generatedAt)); err != nil {
 			return err
 		}
 	} else {
-		r.pendingHealth = &siteHealth{rel: r.siteRel, dir: site, pages: pages, graph: r.BuildGraph(), report: r.Check(CheckOptions{Repo: r.cfg.Repo})}
+		r.pendingHealth = &siteHealth{rel: r.siteRel, dir: site, pages: pages, graph: builtGraph, report: report}
 	}
 
 	// The view is one page at the render root: the bundle base for a single
@@ -920,17 +922,26 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 			_, targetFrag := splitOrFrag(href)
 			targetAnchor := strings.TrimPrefix(targetFrag, "#")
 			nn.Destination = []byte(r.linkPath(p.Slug, href))
+			if strings.HasPrefix(href, "#") && targetAnchor != "" {
+				p.selfAnchors = append(p.selfAnchors, targetAnchor)
+			}
 			if markdownTarget(href) {
 				var text strings.Builder
 				collectText(nn, src, &text)
-				if to, ok := r.graphTarget(string(nn.Destination)); ok && to != p.Slug {
-					p.links = append(p.links, pageLink{
-						To:           to,
-						TargetAnchor: targetAnchor,
-						Anchor:       currentAnchor,
-						Heading:      currentHeading,
-						Text:         strings.TrimSpace(text.String()),
-					})
+				if to, ok := r.graphTarget(string(nn.Destination)); ok {
+					if to == p.Slug {
+						if targetAnchor != "" {
+							p.selfAnchors = append(p.selfAnchors, targetAnchor)
+						}
+					} else {
+						p.links = append(p.links, pageLink{
+							To:           to,
+							TargetAnchor: targetAnchor,
+							Anchor:       currentAnchor,
+							Heading:      currentHeading,
+							Text:         strings.TrimSpace(text.String()),
+						})
+					}
 				} else if cross, ok := r.crossWikiTarget(p.Slug, href); ok {
 					link := pageLink{
 						TargetAnchor: targetAnchor,

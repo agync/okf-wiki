@@ -749,6 +749,11 @@ func contextToolWithReceipt(fed *wiki.Federator, raw json.RawMessage) (map[strin
 	if args.Limit < 1 || args.Limit > 20 {
 		return mcpToolError("limit must be between 1 and 20"), nil
 	}
+	switch args.MinTrust {
+	case "", "unverified", "machine-confirmed", "human-reviewed":
+	default:
+		return mcpToolError("minTrust must be unverified, machine-confirmed, or human-reviewed"), nil
+	}
 	resp, err := fed.ContextFor(args.Query, wiki.SearchOptions{
 		Limit: args.Limit, Site: args.Site, Tag: args.Tag, Section: args.Section, MinTrust: args.MinTrust,
 	}, args.MaxTokens, args.Sources)

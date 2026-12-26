@@ -337,9 +337,11 @@ pages that apply to a file path, page type, tag, or task:
 ```
 
 From a terminal, `okf-wiki rules --out ./public --path internal/wiki/graph.go`
-returns the same set. Pass `--access-log ./receipts.jsonl` (or
-`OKF_WIKI_ACCESS_LOG`) to record one JSONL receipt per `context_for`,
-`read_page`, `read_section`, and `rules_for` call.
+returns the same set. When `path` matches a rule's `applies_to` glob, that rule
+takes precedence ahead of tag, type, and task filters; when `path` is omitted
+and a tag, type, or task filter is passed, path-scoped rules are skipped. Pass
+`--access-log ./receipts.jsonl` (or `OKF_WIKI_ACCESS_LOG`) to record one JSONL
+receipt per `context_for`, `read_page`, `read_section`, and `rules_for` call.
 
 ### Check freshness and health
 
