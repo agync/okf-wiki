@@ -311,7 +311,7 @@ func (s *mcpServer) handleWithBase(line []byte, linkBase string) *rpcResponse {
 			Result: map[string]any{"tools": []any{
 				mcpSearchTool(), mcpReadPageTool(), mcpReadSectionTool(), mcpContextTool(),
 				mcpNeighborsTool(), mcpPathTool(), mcpChangesTool(), mcpHealthTool(),
-				mcpSimilarTool(), mcpRulesTool(), mcpListSourcesTool(),
+				mcpSimilarTool(), mcpRulesTool(), mcpDigestTool(), mcpListSourcesTool(),
 			}},
 		}
 	case "tools/call":
@@ -467,6 +467,21 @@ func mcpRulesTool() map[string]any {
 	}
 }
 
+func mcpDigestTool() map[string]any {
+	return map[string]any{
+		"name":        "digest",
+		"description": "Return the attention queue, trust coverage, open drafts, drifted pages, stale pages, decisions, and recent changes for a wiki.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"source": map[string]any{"type": "string", "description": "Source name; omit when one wiki is configured."},
+				"days":   map[string]any{"type": "integer", "minimum": 0, "description": "Limit recent changes to the last N days; 0 returns all."},
+			},
+			"additionalProperties": false,
+		},
+	}
+}
+
 func mcpListSourcesTool() map[string]any {
 	return map[string]any{
 		"name":        "list_sources",
@@ -574,6 +589,8 @@ func (s *mcpServer) callTool(raw json.RawMessage, linkBase string) map[string]an
 		res, rec := rulesToolWithReceipt(fed, params.Arguments)
 		s.logReceipt(rec)
 		return res
+	case "digest":
+		return digestTool(fed, params.Arguments)
 	case "list_sources":
 		return mcpToolJSON(fed.Info())
 	default:
@@ -875,6 +892,26 @@ func healthTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
 		return mcpToolError("invalid health arguments")
 	}
 	resp, err := fed.Health(args.Source)
+	if err != nil {
+		return mcpToolError(err.Error())
+	}
+	return mcpToolJSON(resp)
+}
+
+type mcpDigestArgs struct {
+	Source string `json:"source"`
+	Days   int    `json:"days"`
+}
+
+func digestTool(fed *wiki.Federator, raw json.RawMessage) map[string]any {
+	var args mcpDigestArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return mcpToolError("invalid digest arguments")
+	}
+	if args.Days < 0 {
+		return mcpToolError("days must be zero or positive")
+	}
+	resp, err := fed.Digest(args.Source, args.Days)
 	if err != nil {
 		return mcpToolError(err.Error())
 	}

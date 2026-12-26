@@ -7,6 +7,7 @@
 - [Agent access](agent-access.md)
 - [MCP server](mcp.md)
 - [Graph view](graph.md)
+- [Digest briefing](digest.md)
 - [Charts](charts.md)
 - [Image galleries](galleries.md)
 - [Offline folder](offline.md)

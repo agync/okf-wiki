@@ -360,14 +360,20 @@ func (r *Renderer) writeTreeAgentFiles(out string, root *siteNode) error {
 	if err := writeRulesIndex(dir, rulesIdx); err != nil {
 		return err
 	}
-	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, r.treeCheckReport(), r.crossBroken...)
+	treeReport := r.treeCheckReport()
+	treeHealth := buildGraphHealth(r.aggregatedGraph, r.aggregatedPages, r.generatedAt, r.crossBroken...)
+	mergeCheckIntoHealth(&treeHealth, treeReport)
+	if err := r.writeDigest(dir, BuildDigest(r.aggregatedPages, r.aggregatedGraph, treeHealth, r.generatedAt)); err != nil {
+		return err
+	}
+	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, treeReport, r.crossBroken...)
 }
 
 // agentCollision reports a file in a bundle root that owns a path the agent
 // surface needs. Overwriting a reader's llms.txt or pages.json silently would
 // be worse than failing the render and naming the file.
 func agentCollision(dir string) error {
-	for _, name := range []string{"llms.txt", "pages.json", "changes.json", "health.json", "rules.json"} {
+	for _, name := range []string{"llms.txt", "pages.json", "changes.json", "health.json", "rules.json", "digest.json", "digest.html"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return fmt.Errorf("the agent surface needs %s in %s, which is already occupied; rename that file", name, dir)
 		}
