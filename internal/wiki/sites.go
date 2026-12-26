@@ -397,6 +397,13 @@ func (r *Renderer) renderSite(root string, n *siteNode, trail []treeCrumb) (int,
 			pages[i].SiteKey = n.rel
 		}
 		r.aggregatedPages = append(r.aggregatedPages, pages...)
+		subRules := sub.BuildRulesIndex(sub.AgentPages())
+		for _, rule := range subRules.Rules {
+			rule.PageID = n.rel + ":" + rule.PageID
+			rule.Site = title
+			rule.SiteKey = n.rel
+			r.aggregatedRules = append(r.aggregatedRules, rule)
+		}
 		r.treeSites = append(r.treeSites, agentSiteLink{Rel: n.rel, Title: title, Description: description, Pages: len(pages)})
 		if sub.pendingHealth != nil {
 			r.siteHealths = append(r.siteHealths, *sub.pendingHealth)

@@ -5,61 +5,109 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // PageContent is the Markdown source of one page, capped at a token budget.
 type PageContent struct {
-	PageID          string `json:"pageId"`
-	Title           string `json:"title"`
-	URL             string `json:"url"`
-	MarkdownURL     string `json:"markdownUrl"`
-	ContentHash     string `json:"contentHash,omitempty"`
-	Content         string `json:"content"`
-	EstimatedTokens int    `json:"estimatedTokens"`
-	Truncated       bool   `json:"truncated"`
+	PageID          string   `json:"pageId"`
+	Title           string   `json:"title"`
+	URL             string   `json:"url"`
+	MarkdownURL     string   `json:"markdownUrl"`
+	ContentHash     string   `json:"contentHash,omitempty"`
+	Trust           string   `json:"trust,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	Stale           bool     `json:"stale,omitempty"`
+	SupersededBy    string   `json:"supersededBy,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Content         string   `json:"content"`
+	EstimatedTokens int      `json:"estimatedTokens"`
+	Truncated       bool     `json:"truncated"`
 }
 
 // SectionContent is one heading-anchored chunk from the search index. The text
 // is plain text, matching what search scored and what the browser can cite.
 type SectionContent struct {
-	PageID          string `json:"pageId"`
-	Title           string `json:"title"`
-	PageTitle       string `json:"pageTitle"`
-	Section         string `json:"section,omitempty"`
-	Anchor          string `json:"anchor"`
-	URL             string `json:"url"`
-	MarkdownURL     string `json:"markdownUrl,omitempty"`
-	ContentHash     string `json:"contentHash,omitempty"`
-	Text            string `json:"text"`
-	EstimatedTokens int    `json:"estimatedTokens"`
-	Truncated       bool   `json:"truncated"`
+	PageID          string   `json:"pageId"`
+	Title           string   `json:"title"`
+	PageTitle       string   `json:"pageTitle"`
+	Section         string   `json:"section,omitempty"`
+	Anchor          string   `json:"anchor"`
+	URL             string   `json:"url"`
+	MarkdownURL     string   `json:"markdownUrl,omitempty"`
+	ContentHash     string   `json:"contentHash,omitempty"`
+	Trust           string   `json:"trust,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	Stale           bool     `json:"stale,omitempty"`
+	SupersededBy    string   `json:"supersededBy,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Text            string   `json:"text"`
+	EstimatedTokens int      `json:"estimatedTokens"`
+	Truncated       bool     `json:"truncated"`
 }
 
 // ContextResult is one section selected for a task-sized context pack.
 type ContextResult struct {
-	Source          string `json:"source,omitempty"`
-	PageID          string `json:"pageId,omitempty"`
-	Title           string `json:"title"`
-	PageTitle       string `json:"pageTitle"`
-	Section         string `json:"section,omitempty"`
-	Anchor          string `json:"anchor,omitempty"`
-	URL             string `json:"url"`
-	MarkdownURL     string `json:"markdownUrl,omitempty"`
-	ContentHash     string `json:"contentHash,omitempty"`
-	Text            string `json:"text"`
-	EstimatedTokens int    `json:"estimatedTokens"`
-	Truncated       bool   `json:"truncated"`
+	Source          string   `json:"source,omitempty"`
+	PageID          string   `json:"pageId,omitempty"`
+	Title           string   `json:"title"`
+	PageTitle       string   `json:"pageTitle"`
+	Section         string   `json:"section,omitempty"`
+	Anchor          string   `json:"anchor,omitempty"`
+	URL             string   `json:"url"`
+	MarkdownURL     string   `json:"markdownUrl,omitempty"`
+	ContentHash     string   `json:"contentHash,omitempty"`
+	Trust           string   `json:"trust,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	Stale           bool     `json:"stale,omitempty"`
+	SupersededBy    string   `json:"supersededBy,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Text            string   `json:"text"`
+	EstimatedTokens int      `json:"estimatedTokens"`
+	Truncated       bool     `json:"truncated"`
+}
+
+// RetrievalReceipt accounts for what a context pack returned, clipped, and dropped.
+type RetrievalReceipt struct {
+	BudgetTokens     int      `json:"budgetTokens"`
+	UsedTokens       int      `json:"usedTokens"`
+	SectionsReturned int      `json:"sectionsReturned"`
+	SectionsDropped  int      `json:"sectionsDropped"`
+	ClippedSections  []string `json:"clippedSections,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
 }
 
 // ContextResponse is a budgeted set of sections for one query.
 type ContextResponse struct {
-	Query           string          `json:"query"`
-	Total           int             `json:"total"`
-	EstimatedTokens int             `json:"estimatedTokens"`
-	Truncated       bool            `json:"truncated"`
-	Results         []ContextResult `json:"results"`
-	URLNote         string          `json:"urlNote,omitempty"`
+	Query           string            `json:"query"`
+	Total           int               `json:"total"`
+	EstimatedTokens int               `json:"estimatedTokens"`
+	Truncated       bool              `json:"truncated"`
+	Results         []ContextResult   `json:"results"`
+	Receipt         *RetrievalReceipt `json:"receipt,omitempty"`
+	URLNote         string            `json:"urlNote,omitempty"`
+}
+
+func pageEpistemicWarnings(page AgentPage, now time.Time) (bool, []string) {
+	isStale := staleStatus(page.StaleAfter, now) != staleFresh
+	var warnings []string
+	if strings.EqualFold(strings.TrimSpace(page.Status), "deprecated") {
+		if page.SupersededBy != "" {
+			warnings = append(warnings, "page is deprecated; superseded by "+page.SupersededBy)
+		} else {
+			warnings = append(warnings, "page is deprecated")
+		}
+	} else if strings.EqualFold(strings.TrimSpace(page.Status), "draft") {
+		warnings = append(warnings, "page is a draft")
+	}
+	if isStale {
+		warnings = append(warnings, "page is stale past stale_after "+page.StaleAfter)
+	}
+	if page.Trust == "" || page.Trust == trustUnverified {
+		warnings = append(warnings, "page is unverified")
+	}
+	return isStale, warnings
 }
 
 const (
@@ -92,12 +140,18 @@ func (c *SearchCorpus) ReadPage(pageID string, maxTokens int) (PageContent, erro
 		maxTokens = maxReadTokens
 	}
 	content, truncated := truncateToTokens(string(raw), maxTokens)
+	isStale, warnings := pageEpistemicWarnings(page, time.Now().UTC())
 	return PageContent{
 		PageID:          page.ID,
 		Title:           page.Title,
 		URL:             page.URL,
 		MarkdownURL:     page.MarkdownURL,
 		ContentHash:     page.ContentHash,
+		Trust:           page.Trust,
+		Status:          page.Status,
+		Stale:           isStale,
+		SupersededBy:    page.SupersededBy,
+		Warnings:        warnings,
 		Content:         content,
 		EstimatedTokens: estimateTokens(content),
 		Truncated:       truncated,
@@ -128,6 +182,7 @@ func (c *SearchCorpus) ReadSection(pageID, anchor string, maxTokens int) (Sectio
 	if title == "" {
 		title = page.Title
 	}
+	isStale, warnings := pageEpistemicWarnings(page, time.Now().UTC())
 	return SectionContent{
 		PageID:    page.ID,
 		Title:     title,
@@ -142,6 +197,11 @@ func (c *SearchCorpus) ReadSection(pageID, anchor string, maxTokens int) (Sectio
 		}(),
 		MarkdownURL:     page.MarkdownURL,
 		ContentHash:     page.ContentHash,
+		Trust:           page.Trust,
+		Status:          page.Status,
+		Stale:           isStale,
+		SupersededBy:    page.SupersededBy,
+		Warnings:        warnings,
 		Text:            text,
 		EstimatedTokens: estimateTokens(text),
 		Truncated:       truncated || entry.Truncated,
@@ -211,18 +271,40 @@ func (c *SearchCorpus) ContextFor(query string, opts SearchOptions, maxTokens in
 	}
 	resp.Total = search.Total
 	remaining := maxTokens
-	for _, result := range search.Results {
+	receipt := &RetrievalReceipt{BudgetTokens: maxTokens}
+	now := time.Now().UTC()
+	for i, result := range search.Results {
 		if remaining <= 0 {
 			resp.Truncated = true
+			receipt.SectionsDropped += len(search.Results) - i
 			break
 		}
 		index, ok := c.entryFor(result.URLWithoutFragment(), result.Anchor)
 		if !ok {
+			receipt.SectionsDropped++
 			continue
 		}
 		text, cut := truncateToTokens(c.Content.Texts[index], remaining)
 		if text == "" {
+			receipt.SectionsDropped++
 			continue
+		}
+		var page AgentPage
+		if c.hasManifest {
+			page = c.pageByID[result.PageID]
+		}
+		isStale, warnings := pageEpistemicWarnings(page, now)
+		if len(warnings) > 0 {
+			receipt.Warnings = append(receipt.Warnings, result.PageID+": "+strings.Join(warnings, "; "))
+		}
+		clipped := cut || c.Index.Entries[index].Truncated
+		if clipped {
+			ref := result.PageID
+			if result.Anchor != "" {
+				ref += "#" + result.Anchor
+			}
+			receipt.ClippedSections = append(receipt.ClippedSections, ref)
+			resp.Truncated = true
 		}
 		resp.Results = append(resp.Results, ContextResult{
 			PageID:          result.PageID,
@@ -233,19 +315,25 @@ func (c *SearchCorpus) ContextFor(query string, opts SearchOptions, maxTokens in
 			URL:             result.URL,
 			MarkdownURL:     result.MarkdownURL,
 			ContentHash:     result.ContentHash,
+			Trust:           page.Trust,
+			Status:          page.Status,
+			Stale:           isStale,
+			SupersededBy:    page.SupersededBy,
+			Warnings:        warnings,
 			Text:            text,
 			EstimatedTokens: estimateTokens(text),
-			Truncated:       cut || c.Index.Entries[index].Truncated,
+			Truncated:       clipped,
 		})
 		remaining -= estimateTokens(text)
-		if cut || c.Index.Entries[index].Truncated {
-			resp.Truncated = true
-		}
 		if cut {
+			receipt.SectionsDropped += len(search.Results) - i - 1
 			break
 		}
 	}
 	resp.EstimatedTokens = maxTokens - remaining
+	receipt.UsedTokens = resp.EstimatedTokens
+	receipt.SectionsReturned = len(resp.Results)
+	resp.Receipt = receipt
 	return resp, nil
 }
 

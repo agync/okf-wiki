@@ -265,20 +265,21 @@ stdio server:
 }
 ```
 
-The server exposes ten read-only tools:
+The server exposes eleven read-only tools:
 
 | Tool | Arguments | Returns |
 | :--- | :--- | :--- |
 | `list_sources` | none | Configured wikis, their base URLs and render IDs. |
 | `search_wiki` | `query`, `sources`, `limit`, `site`, `tag`, `section` | Ranked snippets with citations. |
 | `suggest_pages` | `text`, `sources`, `limit`, `minScore` | Subjects a draft should update, or `new_subject`, with the pages to read first. |
-| `read_page` | `source`, `pageId`, `maxTokens` | The page's Markdown source, capped at the budget. |
-| `read_section` | `source`, `pageId`, `anchor`, `maxTokens` | One heading-anchored section as plain text. |
-| `context_for` | `query`, `sources`, `maxTokens`, `limit`, filters | The best sections that fit the budget. |
+| `rules_for` | `path`, `pageType`, `tags`, `task`, `sources`, `includeDraft` | Verbatim rule, invariant, guidance, and decision pages matching the context. |
+| `read_page` | `source`, `pageId`, `maxTokens` | The page's Markdown source, capped at the budget, with trust/status warnings. |
+| `read_section` | `source`, `pageId`, `anchor`, `maxTokens` | One heading-anchored section as plain text, with trust/status warnings. |
+| `context_for` | `query`, `sources`, `maxTokens`, `limit`, `minTrust`, filters | The best sections that fit the budget, with epistemic warnings and a `receipt`. |
 | `neighbors` | `source`, `pageId`, `depth`, `kinds` | The local graph with typed edges. |
 | `path` | `source`, `from`, `to`, `maxDepth`, `kinds` | The shortest undirected path and its edges. |
 | `changes` | `source` | Pages added, changed or removed in the latest render. |
-| `health` | `source` | Broken links, orphans, tag-only pages, cycles, stale pages and most connected pages. |
+| `health` | `source` | Broken links, orphans, tag-only pages, cycles, stale pages, drifted pages, page findings and most connected pages. |
 
 `read_page` defaults to 4,000 tokens, `read_section` to 2,000 and `context_for`
 to 3,000. The limit is an estimate of four bytes per token, not a model
@@ -287,9 +288,21 @@ knows when to ask for a smaller section or a larger budget.
 
 `context_for` is the usual first call for a task. It runs the ranked search,
 selects the matching sections rather than whole pages, and truncates the last
-section that would cross the budget. The response sets `truncated` when the
-budget or the 12,000-byte index cap shortened any section. The text is
-extractive; no summary is generated.
+section that would cross the budget. It accepts `minTrust` (`unverified`,
+`machine-confirmed`, or `human-reviewed`) and returns a `receipt` recording
+`budgetTokens`, `usedTokens`, `sectionsReturned`, `sectionsDropped`,
+`clippedSections`, and epistemic `warnings` (such as stale, draft, deprecated,
+or unverified pages). The text is extractive; no summary is generated.
+
+`rules.json` indexes pages typed `Rule`, `Invariant`, `Guidance`, or `Decision`
+(or any page declaring `applies_to` or `x-applies-to` globs) with their verbatim
+Markdown body. `rules_for` and `okf-wiki rules` deliver matching rules without
+summarizing them, skip `deprecated` entries, and exclude `draft` entries unless
+`includeDraft` is set.
+
+Pass `--access-log PATH` (or `OKF_WIKI_ACCESS_LOG`) to `okf-wiki mcp` or
+`okf-wiki serve --mcp` to append one compact JSONL receipt line per
+`context_for`, `read_page`, `read_section`, and `rules_for` call.
 
 `neighbors` accepts `link`, `tag`, `path`, `previous` and `next` in `kinds`.
 Path edges come from frontmatter path fields that resolve to a concept, and
@@ -385,8 +398,8 @@ that carries them for an offline folder, so a wiki's own pair resolves against
 that wiki's directory. The per-wiki search and graph catalogues stay relative to
 the render root, because the browser fetches them from there.
 
-The generated files reserve `llms.txt`, `pages.json`, `changes.json` and
-`health.json` at every wiki's base. With `--bundle`, every wiki also reserves
+The generated files reserve `llms.txt`, `pages.json`, `changes.json`,
+`health.json` and `rules.json` at every wiki's base. With `--bundle`, every wiki also reserves
 `okf-bundle.zip` at its own base. A bundle that already contains one of those
 names fails the render and names the collision rather than overwriting the
 reader's file.

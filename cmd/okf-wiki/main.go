@@ -50,6 +50,8 @@ func main() {
 		runCheck(os.Args[2:])
 	case "diff":
 		runDiff(os.Args[2:])
+	case "rules":
+		runRules(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
 	case "version", "-v", "--version":
@@ -74,6 +76,7 @@ usage:
   okf-wiki similar [flags]  plan a capture against an existing bundle
   okf-wiki check [CONTENT] [flags]  validate OKF v0.3, provenance and code-drift
   okf-wiki diff [BASE HEAD] [flags] compare two bundles, renders, or a Git ref
+  okf-wiki rules [flags]    return verbatim rules matching a path, type or task
   okf-wiki mcp              serve search over MCP stdio or a separate HTTP port
   okf-wiki version
 
@@ -153,7 +156,7 @@ environment: OKF_WIKI_CONTENT, OKF_WIKI_OUT, OKF_WIKI_BASE,
   OKF_WIKI_SECTIONS, OKF_WIKI_NAV_LINKS,
   OKF_WIKI_ADDR, OKF_WIKI_OPEN, OKF_WIKI_WATCH, OKF_WIKI_WATCH_INTERVAL,
   OKF_WIKI_MULTI_SITE, OKF_WIKI_BUNDLE, OKF_WIKI_MCP, OKF_WIKI_MCP_PREFIX,
-  OKF_WIKI_MCP_URL, OKF_WIKI_PUBLIC_URL, OKF_WIKI_TRUST_FORWARDED
+  OKF_WIKI_MCP_URL, OKF_WIKI_PUBLIC_URL, OKF_WIKI_TRUST_FORWARDED, OKF_WIKI_ACCESS_LOG
 `)
 }
 
@@ -178,6 +181,7 @@ func runServe(args []string) {
 	mcpPrefix := fs.String("mcp-prefix", envAllowEmpty("OKF_WIKI_MCP_PREFIX", "_"), "path segment before mcp; empty mounts at <base>/mcp")
 	publicURL := fs.String("public-url", env("OKF_WIKI_PUBLIC_URL", ""), "absolute URL the base is published at, for MCP result links")
 	trustForwarded := fs.Bool("trust-forwarded", envBool("OKF_WIKI_TRUST_FORWARDED", false), "derive MCP result links from a proxy's forwarded headers")
+	accessLog := fs.String("access-log", env("OKF_WIKI_ACCESS_LOG", ""), "append JSONL MCP retrieval receipts to this file")
 	fs.Parse(reorderArgs(args, fs))
 	applyPositional(fs, cfg)
 	prefix, err := wiki.NormalizeMCPPrefix(*mcpPrefix)
@@ -225,6 +229,7 @@ func runServe(args []string) {
 		if err != nil {
 			fatal(err)
 		}
+		s.accessLogPath = *accessLog
 		opts.MCP = s.httpHandler()
 	}
 	if err := wiki.Serve(opts); err != nil {

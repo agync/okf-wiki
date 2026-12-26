@@ -143,6 +143,9 @@ type AgentSource struct {
 	Health     GraphHealth
 	HasHealth  bool
 	HealthErr  string
+	Rules      RulesIndex
+	HasRules   bool
+	RulesErr   string
 }
 
 // LoadAgentSource loads the published agent surface from one reader.
@@ -178,6 +181,16 @@ func LoadAgentSource(name, base string, read SourceReader) (*AgentSource, error)
 		}
 	} else {
 		src.HealthErr = err.Error()
+	}
+	if rules, err := LoadRulesIndexFrom(read); err == nil {
+		src.Rules = rules
+		src.HasRules = true
+		if rules.RenderID != "" && corpus.RenderID != "" && rules.RenderID != corpus.RenderID {
+			src.HasRules = false
+			src.RulesErr = "rules.json is from another render"
+		}
+	} else {
+		src.RulesErr = err.Error()
 	}
 	return src, nil
 }
@@ -236,6 +249,9 @@ func (s *AgentSource) Namespace(prefix string) {
 		if s.Health.Findings[i].Page != "" {
 			s.Health.Findings[i].Page = prefix + ":" + s.Health.Findings[i].Page
 		}
+	}
+	for i := range s.Rules.Rules {
+		s.Rules.Rules[i].PageID = prefix + ":" + s.Rules.Rules[i].PageID
 	}
 }
 
@@ -557,9 +573,11 @@ func (f *Federator) ContextFor(query string, opts SearchOptions, maxTokens int, 
 	}
 	out := ContextResponse{Query: resp.Query, Total: resp.Total, Results: []ContextResult{}, URLNote: resp.URLNote}
 	remaining := maxTokens
-	for _, result := range resp.Results {
+	receipt := &RetrievalReceipt{BudgetTokens: maxTokens}
+	for i, result := range resp.Results {
 		if remaining <= 0 {
 			out.Truncated = true
+			receipt.SectionsDropped += len(resp.Results) - i
 			break
 		}
 		src, err := f.Source(result.Source)
@@ -571,7 +589,19 @@ func (f *Federator) ContextFor(query string, opts SearchOptions, maxTokens int, 
 			section, err = src.Corpus.ReadSectionByURL(result.rawURL, result.Anchor, remaining)
 		}
 		if err != nil {
+			receipt.SectionsDropped++
 			continue
+		}
+		if len(section.Warnings) > 0 {
+			receipt.Warnings = append(receipt.Warnings, section.PageID+": "+strings.Join(section.Warnings, "; "))
+		}
+		if section.Truncated {
+			ref := section.PageID
+			if section.Anchor != "" {
+				ref += "#" + section.Anchor
+			}
+			receipt.ClippedSections = append(receipt.ClippedSections, ref)
+			out.Truncated = true
 		}
 		out.Results = append(out.Results, ContextResult{
 			Source:          result.Source,
@@ -583,20 +613,26 @@ func (f *Federator) ContextFor(query string, opts SearchOptions, maxTokens int, 
 			URL:             resolveSourceURL(src.Base, src.Corpus.Base, section.URL),
 			MarkdownURL:     resolveSourceURL(src.Base, src.Corpus.Base, section.MarkdownURL),
 			ContentHash:     section.ContentHash,
+			Trust:           section.Trust,
+			Status:          section.Status,
+			Stale:           section.Stale,
+			SupersededBy:    section.SupersededBy,
+			Warnings:        section.Warnings,
 			Text:            section.Text,
 			EstimatedTokens: section.EstimatedTokens,
 			Truncated:       section.Truncated,
 		})
 		remaining -= section.EstimatedTokens
-		if section.Truncated {
-			out.Truncated = true
-		}
 		if remaining <= 0 {
 			out.Truncated = true
+			receipt.SectionsDropped += len(resp.Results) - i - 1
 			break
 		}
 	}
 	out.EstimatedTokens = maxTokens - remaining
+	receipt.UsedTokens = out.EstimatedTokens
+	receipt.SectionsReturned = len(out.Results)
+	out.Receipt = receipt
 	return out, nil
 }
 
@@ -607,6 +643,7 @@ type SourceInfo struct {
 	RenderID   string `json:"renderId,omitempty"`
 	HasChanges bool   `json:"hasChanges"`
 	HasHealth  bool   `json:"hasHealth"`
+	HasRules   bool   `json:"hasRules"`
 }
 
 func (f *Federator) Info() []SourceInfo {
@@ -614,10 +651,38 @@ func (f *Federator) Info() []SourceInfo {
 	for _, s := range f.Sources {
 		out = append(out, SourceInfo{
 			Name: s.Name, Base: s.Base, RenderID: s.Corpus.RenderID,
-			HasChanges: s.HasChanges, HasHealth: s.HasHealth,
+			HasChanges: s.HasChanges, HasHealth: s.HasHealth, HasRules: s.HasRules,
 		})
 	}
 	return out
+}
+
+// RulesFor returns verbatim rules matching q across the selected sources.
+func (f *Federator) RulesFor(q RulesQuery, sources []string) (RulesResponse, error) {
+	selected, err := f.selected(sources)
+	if err != nil {
+		return RulesResponse{}, err
+	}
+	var all []RuleEntry
+	var errs []string
+	for _, src := range selected {
+		if !src.HasRules {
+			if src.RulesErr != "" {
+				errs = append(errs, src.Name+": "+src.RulesErr)
+			}
+			continue
+		}
+		resp := src.Rules.Match(q)
+		for _, rule := range resp.Rules {
+			rule.URL = resolveSourceURL(src.Base, src.Corpus.Base, rule.URL)
+			rule.MarkdownURL = resolveSourceURL(src.Base, src.Corpus.Base, rule.MarkdownURL)
+			all = append(all, rule)
+		}
+	}
+	if all == nil {
+		all = []RuleEntry{}
+	}
+	return RulesResponse{Total: len(all), Rules: all, Errors: errs, URLNote: urlNote(selected)}, nil
 }
 
 func (f *Federator) ReadPage(source, pageID string, maxTokens int) (PageContent, error) {

@@ -351,6 +351,15 @@ func (r *Renderer) writeTreeAgentFiles(out string, root *siteNode) error {
 	if err := writeAgentLLMS(dir, agentTreeLLMS(title, description, r.treeSites, opts)); err != nil {
 		return err
 	}
+	rulesIdx := RulesIndex{
+		Version:     rulesVersion,
+		GeneratedAt: r.generatedAt,
+		RenderID:    agentRenderID(r.aggregatedPages),
+		Rules:       r.aggregatedRules,
+	}
+	if err := writeRulesIndex(dir, rulesIdx); err != nil {
+		return err
+	}
 	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, r.treeCheckReport(), r.crossBroken...)
 }
 
@@ -358,7 +367,7 @@ func (r *Renderer) writeTreeAgentFiles(out string, root *siteNode) error {
 // surface needs. Overwriting a reader's llms.txt or pages.json silently would
 // be worse than failing the render and naming the file.
 func agentCollision(dir string) error {
-	for _, name := range []string{"llms.txt", "pages.json", "changes.json", "health.json"} {
+	for _, name := range []string{"llms.txt", "pages.json", "changes.json", "health.json", "rules.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return fmt.Errorf("the agent surface needs %s in %s, which is already occupied; rename that file", name, dir)
 		}
@@ -407,4 +416,23 @@ func escapeLinkText(s string) string {
 	s = strings.ReplaceAll(s, "[", `\[`)
 	s = strings.ReplaceAll(s, "]", `\]`)
 	return s
+}
+
+func mergeStringLists(a, b stringList) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]bool, len(a)+len(b))
+	for _, list := range []stringList{a, b} {
+		for _, item := range list {
+			item = strings.TrimSpace(item)
+			if item == "" || seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
