@@ -2,6 +2,7 @@
 
 - [Command line](cli.md)
 - [Check a bundle](check.md)
+- [Diff two bundles or commits](diff.md)
 - [Plan a capture](similar.md)
 - [Agent access](agent-access.md)
 - [MCP server](mcp.md)

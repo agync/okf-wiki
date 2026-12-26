@@ -69,7 +69,7 @@ the semantic layer.
 - [x] Typed structural edges beyond `link` and `tag`: previous and next page
   order edges.
 - [ ] Export formats such as GraphML, DOT, CSV and JSON-LD.
-- [ ] Graph diff between two renders or commits.
+- [x] Graph diff between two renders or commits.
 
 ### Semantic layer
 
