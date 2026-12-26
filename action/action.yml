@@ -69,6 +69,18 @@ inputs:
     description: "Publish to GitHub Pages. Needs pages: write and id-token: write."
     required: false
     default: "false"
+  check:
+    description: "Run okf-wiki check and emit a SARIF 2.1.0 report."
+    required: false
+    default: "false"
+  check-profile:
+    description: "Policy profile for okf-wiki check: default, docs, or research."
+    required: false
+    default: default
+  diff-base:
+    description: "Git ref to compare the bundle against (writes a Markdown PR summary)."
+    required: false
+    default: ""
 
 outputs:
   site-dir:
@@ -80,6 +92,12 @@ outputs:
   deploy-url:
     description: The published site URL, empty unless deploy ran.
     value: ${{ steps.deploy.outputs.page_url }}
+  sarif-file:
+    description: Path to the generated SARIF report, empty unless check is true.
+    value: ${{ steps.check.outputs.sarif }}
+  diff-file:
+    description: Path to the generated Markdown diff summary, empty unless diff-base is set.
+    value: ${{ steps.diff.outputs.diff }}
 
 runs:
   using: composite
@@ -159,6 +177,39 @@ runs:
         podman run --rm --user 0:0 \
           -v "$GITHUB_WORKSPACE:/work:z" -w /work \
           "$IMAGE" "${args[@]}"
+
+    - name: Check
+      id: check
+      if: inputs.check == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        CONTENT: ${{ inputs.content }}
+        PROFILE: ${{ inputs.check-profile }}
+      run: |
+        set -euo pipefail
+        sarif=okf-wiki.sarif
+        podman run --rm --user 0:0 \
+          -v "$GITHUB_WORKSPACE:/work:z" -w /work \
+          "$IMAGE" check --content "$CONTENT" --repo . --profile "$PROFILE" --sarif --exit-zero > "$sarif"
+        echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
+
+    - name: Diff
+      id: diff
+      if: inputs.diff-base != ''
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        CONTENT: ${{ inputs.content }}
+        DIFF_BASE: ${{ inputs.diff-base }}
+      run: |
+        set -euo pipefail
+        diff_md=okf-wiki-diff.md
+        podman run --rm --user 0:0 \
+          -v "$GITHUB_WORKSPACE:/work:z" -w /work \
+          "$IMAGE" diff --git-base "$DIFF_BASE" --content "$CONTENT" --repo . --markdown > "$diff_md"
+        cat "$diff_md" >> "$GITHUB_STEP_SUMMARY"
+        echo "diff=$diff_md" >> "$GITHUB_OUTPUT"
 
     - name: Upload the Pages artifact
       if: inputs.deploy == 'true'

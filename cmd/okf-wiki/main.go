@@ -48,6 +48,8 @@ func main() {
 		runSimilar(os.Args[2:])
 	case "check":
 		runCheck(os.Args[2:])
+	case "diff":
+		runDiff(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
 	case "version", "-v", "--version":
@@ -71,6 +73,7 @@ usage:
   okf-wiki search QUERY     search a rendered site
   okf-wiki similar [flags]  plan a capture against an existing bundle
   okf-wiki check [CONTENT] [flags]  validate OKF v0.3, provenance and code-drift
+  okf-wiki diff [BASE HEAD] [flags] compare two bundles, renders, or a Git ref
   okf-wiki mcp              serve search over MCP stdio or a separate HTTP port
   okf-wiki version
 
