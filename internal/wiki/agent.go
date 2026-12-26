@@ -68,6 +68,7 @@ type AgentPage struct {
 	Verified     []Verification       `json:"verified,omitempty"`
 	Sources      []Source             `json:"sources,omitempty"`
 	Contract     *ComputationContract `json:"contract,omitempty"`
+	Watches      []string             `json:"watches,omitempty"`
 	ContentHash  string               `json:"contentHash,omitempty"`
 	Headings     []AgentHeading       `json:"headings,omitempty"`
 }
@@ -141,6 +142,9 @@ func (r *Renderer) agentPagesAt(base string) []AgentPage {
 			if !p.Contract.Empty() {
 				contract := p.Contract
 				entry.Contract = &contract
+			}
+			if len(p.Watches) > 0 {
+				entry.Watches = p.Watches
 			}
 			pages = append(pages, entry)
 		}
@@ -347,7 +351,7 @@ func (r *Renderer) writeTreeAgentFiles(out string, root *siteNode) error {
 	if err := writeAgentLLMS(dir, agentTreeLLMS(title, description, r.treeSites, opts)); err != nil {
 		return err
 	}
-	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, r.crossBroken...)
+	return writeAgentState(dir, r.previousPages, r.aggregatedPages, r.aggregatedGraph, r.generatedAt, r.treeCheckReport(), r.crossBroken...)
 }
 
 // agentCollision reports a file in a bundle root that owns a path the agent

@@ -79,6 +79,17 @@ type Page struct {
 	TOC          []TOCEntry
 	searchChunks []rawSearchChunk
 	sourceHash   string
+	// Watches holds optional x-watches repo-relative globs used by code-drift checks.
+	Watches []string
+	// headingIDs records every heading anchor id emitted for the page (including
+	// generated sections such as Sources) for in-bundle fragment validation.
+	headingIDs map[string]bool
+	// footnoteUnmatched holds footnote labels that matched no sources[].id when
+	// the page declares a sources list.
+	footnoteUnmatched []string
+	// sourceDuplicateIDs holds repeated sources[].id values declared in frontmatter.
+	sourceDuplicateIDs []string
+	rawBody            []byte
 	// links are the page's in-bundle Markdown links, in document order, with
 	// the heading anchor of the section they sit in. The graph catalogue is
 	// built from them; rendering itself only needs the rewritten href.
@@ -165,6 +176,8 @@ type Renderer struct {
 	// crossBroken records a cross-wiki link whose target wiki or page was not
 	// rendered, so the health report can name a real dead link.
 	crossBroken []HealthLink
+	// treeFindings collects page-level check findings across a multi-site tree.
+	treeFindings []CheckFinding
 	// backlinks indexes recorded page links by target slug for the Connections
 	// panel, grouped by the page they came from. It is built once, after the
 	// pages are loaded.
@@ -465,11 +478,12 @@ func (r *Renderer) renderInto(out, site string) error {
 	// only known to be broken once the sibling has rendered. A single bundle and
 	// a root wiki have nothing above them.
 	if !r.nested || r.siteRel == "" {
-		if err := writeAgentHealth(site, pages, r.BuildGraph(), r.generatedAt, r.crossBroken...); err != nil {
+		report := r.Check(CheckOptions{Repo: r.cfg.Repo})
+		if err := writeAgentHealth(site, pages, r.BuildGraph(), r.generatedAt, report, r.crossBroken...); err != nil {
 			return err
 		}
 	} else {
-		r.pendingHealth = &siteHealth{rel: r.siteRel, dir: site, pages: pages, graph: r.BuildGraph()}
+		r.pendingHealth = &siteHealth{rel: r.siteRel, dir: site, pages: pages, graph: r.BuildGraph(), report: r.Check(CheckOptions{Repo: r.cfg.Repo})}
 	}
 
 	// The view is one page at the render root: the bundle base for a single
@@ -749,6 +763,7 @@ type frontmatter struct {
 	Computation    string                      `yaml:"computation"`
 	Executor       mappingField[Executor]      `yaml:"executor"`
 	Attester       mappingField[Attester]      `yaml:"attester"`
+	Watches        stringList                  `yaml:"x-watches"`
 	OKFVersion     string                      `yaml:"okf_version"`
 	License        string                      `yaml:"license"`
 	hasFrontmatter bool
@@ -855,6 +870,7 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 		Verified:     verified,
 		TrustTier:    trustTier(fm.Generated.Value.At, verified),
 		Contract:     contract,
+		Watches:      []string(fm.Watches),
 		Title:        fm.Title,
 		Nav:          fm.Nav,
 	}
@@ -881,22 +897,26 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 		switch nn := n.(type) {
 		case *ast.Link:
 			href := string(nn.Destination)
+			_, targetFrag := splitOrFrag(href)
+			targetAnchor := strings.TrimPrefix(targetFrag, "#")
 			nn.Destination = []byte(r.linkPath(p.Slug, href))
 			if markdownTarget(href) {
 				var text strings.Builder
 				collectText(nn, src, &text)
 				if to, ok := r.graphTarget(string(nn.Destination)); ok && to != p.Slug {
 					p.links = append(p.links, pageLink{
-						To:      to,
-						Anchor:  currentAnchor,
-						Heading: currentHeading,
-						Text:    strings.TrimSpace(text.String()),
+						To:           to,
+						TargetAnchor: targetAnchor,
+						Anchor:       currentAnchor,
+						Heading:      currentHeading,
+						Text:         strings.TrimSpace(text.String()),
 					})
 				} else if cross, ok := r.crossWikiTarget(p.Slug, href); ok {
 					link := pageLink{
-						Anchor:  currentAnchor,
-						Heading: currentHeading,
-						Text:    strings.TrimSpace(text.String()),
+						TargetAnchor: targetAnchor,
+						Anchor:       currentAnchor,
+						Heading:      currentHeading,
+						Text:         strings.TrimSpace(text.String()),
 					}
 					if _, _, known := splitTreeTarget(cross, r.treeWikis); known {
 						link.Cross = cross
@@ -980,9 +1000,12 @@ func (r *Renderer) parsePage(section, slug, file string) (Page, bool, error) {
 	if p.Title == "" {
 		p.Title = slug
 	}
+	p.rawBody = body
 	// Sources rewrite footnotes and append a section, so they run after the
 	// heading walk that assigned ids and before anything reads the tree.
 	r.applySources(doc, &p, usedIDs)
+	p.rawBody = nil
+	p.headingIDs = usedIDs
 	p.searchChunks = extractSearchChunks(doc, src)
 
 	var buf bytes.Buffer

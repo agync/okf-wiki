@@ -56,15 +56,17 @@ type HealthNode struct {
 // GraphHealth is health.json: the structural problems an agent should avoid and
 // the pages worth starting from.
 type GraphHealth struct {
-	Version       int          `json:"version"`
-	GeneratedAt   string       `json:"generatedAt,omitempty"`
-	RenderID      string       `json:"renderId"`
-	BrokenLinks   []HealthLink `json:"brokenLinks"`
-	Orphans       []HealthPage `json:"orphans"`
-	TagOnly       []HealthPage `json:"tagOnlyPages"`
-	Cycles        [][]string   `json:"cycles"`
-	MostConnected []HealthNode `json:"mostConnected"`
-	Stale         []HealthPage `json:"stale"`
+	Version       int            `json:"version"`
+	GeneratedAt   string         `json:"generatedAt,omitempty"`
+	RenderID      string         `json:"renderId"`
+	BrokenLinks   []HealthLink   `json:"brokenLinks"`
+	Orphans       []HealthPage   `json:"orphans"`
+	TagOnly       []HealthPage   `json:"tagOnlyPages"`
+	Cycles        [][]string     `json:"cycles"`
+	MostConnected []HealthNode   `json:"mostConnected"`
+	Stale         []HealthPage   `json:"stale"`
+	Drifted       []HealthPage   `json:"drifted,omitempty"`
+	Findings      []CheckFinding `json:"findings,omitempty"`
 }
 
 const agentStateVersion = 1
@@ -300,11 +302,11 @@ func linkCycles(ids []string, adj map[string][]string) [][]string {
 	return comps
 }
 
-func writeAgentState(dir string, previous, current []AgentPage, graph GraphIndex, generatedAt string, extraBroken ...HealthLink) error {
+func writeAgentState(dir string, previous, current []AgentPage, graph GraphIndex, generatedAt string, report CheckReport, extraBroken ...HealthLink) error {
 	if err := writeAgentChanges(dir, previous, current, generatedAt); err != nil {
 		return err
 	}
-	return writeAgentHealth(dir, current, graph, generatedAt, extraBroken...)
+	return writeAgentHealth(dir, current, graph, generatedAt, report, extraBroken...)
 }
 
 // writeAgentChanges writes changes.json: the difference between the previous and
@@ -319,8 +321,10 @@ func writeAgentChanges(dir string, previous, current []AgentPage, generatedAt st
 
 // writeAgentHealth writes health.json: the structural report an agent reads
 // before trusting a wiki.
-func writeAgentHealth(dir string, current []AgentPage, graph GraphIndex, generatedAt string, extraBroken ...HealthLink) error {
-	healthJSON, err := json.Marshal(buildGraphHealth(graph, current, generatedAt, extraBroken...))
+func writeAgentHealth(dir string, current []AgentPage, graph GraphIndex, generatedAt string, report CheckReport, extraBroken ...HealthLink) error {
+	h := buildGraphHealth(graph, current, generatedAt, extraBroken...)
+	mergeCheckIntoHealth(&h, report)
+	healthJSON, err := json.Marshal(h)
 	if err != nil {
 		return err
 	}
