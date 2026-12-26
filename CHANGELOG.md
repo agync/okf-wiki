@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.9.0](https://github.com/agync/okf-wiki/compare/v1.8.0...v1.9.0) (2026-12-26)
+
+
+### Features
+
+* **agent:** add rules_for, trust-graded context_for and receipts ([6cbf0ae](https://github.com/agync/okf-wiki/commit/6cbf0aeecfeb9f0c8568f41d710b3e159b7c2fbd))
+* **check:** add v0.3 validation, provenance health and code-drift ([8c05f80](https://github.com/agync/okf-wiki/commit/8c05f80e8e0a1799f4a20287af1660338819c73a))
+* **diff:** add knowledge diff and Action PR delta ([9b5a22f](https://github.com/agync/okf-wiki/commit/9b5a22f7936eea38f4b7e1182f2c32ade7a9bc69))
+* **digest:** add static digest surface and graph trust overlay ([5720839](https://github.com/agync/okf-wiki/commit/5720839bc47f6fbd00a882d79bc29149ff4f5b7c))
+
+
+### Bug Fixes
+
+* harden git-archive, drift globs, anchors, and offline digest ([19f2773](https://github.com/agync/okf-wiki/commit/19f277360846d336d8c015e5dee716c5f393257e))
+
 ## [1.8.0](https://github.com/agync/okf-wiki/compare/v1.7.0...v1.8.0) (2026-12-25)
 
 
