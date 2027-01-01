@@ -5,12 +5,12 @@
   "type": "module",
   "description": "Pinned client runtimes for okf-wiki: mermaid + ELK for diagrams, Vega-Lite for charts",
   "devDependencies": {
-    "@mermaid-js/layout-elk": "1.0.2",
+    "@mermaid-js/layout-elk": "13.0.0",
     "esbuild": "0.28.2",
-    "mermaid": "12.4.1",
-    "vega": "6.4.2",
-    "vega-embed": "7.5.0",
-    "vega-interpreter": "2.3.2",
+    "mermaid": "13.0.0",
+    "vega": "6.4.6",
+    "vega-embed": "8.0.2",
+    "vega-interpreter": "2.3.6",
     "vega-lite": "6.5.0"
   }
 }
